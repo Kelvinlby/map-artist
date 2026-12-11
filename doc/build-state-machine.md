@@ -4,6 +4,14 @@ Status: design for the plugin (`plugin/`), to be implemented by other agents. It
 
 Every ZenithProxy fact below was checked on the `26.3.0` branch, and every Minecraft fact on the 26.3 jar. Class names are given so implementers can find them.
 
+The machine has been **simulated** with [tools/statemachine_sim.py](tools/statemachine_sim.py), which turns this document into an executable model:
+* a single sequential bot whose actions have physical preconditions;
+* the real map-update model;
+* a server with autosave and rollback;
+* about 50 kinds of injected faults.
+
+The simulation found several flaws, which are fixed below; §12 lists them, with results.
+
 Contents:
 1. Task input
 2. Services the machine relies on
@@ -16,6 +24,7 @@ Contents:
 9. Reporting to the website
 10. Requirements on the scheduler
 11. Open decisions
+12. Simulation results
 
 ---
 
@@ -26,13 +35,14 @@ Contents:
 | `taskId` | id from the website | |
 | `blueprint` | 16384 packed bytes (`colorId·4 + shade`, shade 0 = LOW, 1 = NORMAL, 2 = HIGH), indexed `x + 128·y` | no shade 3 (LOWEST); no color 0; WATER (12) only with HIGH (build-paradigm §9) |
 | `palette` | for each color id used: the block item that gives it (e.g. `12 → ...`, `28 → red_concrete`) | the item's block really maps to that color (map-color-table.md), and is not state-dependent unless the rule is handled (§5.3) |
-| `platform` | map cell `(a, b)` and the ground surface `G`: the map covers X `[128a−64, 128a+63]`, Z `[128b−64, 128b+63]` | overworld; ground at `G` is walkable and breakable-free of bedrock up to `G+3` |
+| `platform` | map cell `(a, b)` and the ground block's Y `G`: the map covers X `[128a−64, 128a+63]`, Z `[128b−64, 128b+63]`. The build uses **`G−1 .. G+2`**: the top ground layer is dug into where a hole is needed (build-paradigm §4.1) | overworld; ground at `G` is walkable, breakable, and has a solid block at `G−1` (superflat dirt) |
 | `restockChests` | position of the one chest per item: every palette block, `filler` (any non-`NONE` block; usually the same as a cheap palette block), `minecraft:map` (empty map), `minecraft:glass_pane` | all chests reachable; **none inside the sampled area** (§10) |
 | `dumpChest` | where the bot's original items go, and where pickaxes (and other tools) and totems come from | |
 | `foodChest` | unlimited food | |
 | `productChest` | where the locked map goes | |
 | `cartographyTable` | position of the fixed cartography table used to lock the map (vanilla has no other way to lock one) | reachable; checked to be a `cartography_table` when the bot arrives at `LOCK_MAP` |
 | `xpBath` | the block the bot stands in (feet) to be mended. The bath's **lever** is in that block or the block above it. While the lever is on, XP bottles are thrown and are guaranteed to break on the bot; turning it off stops them | a lever is at `xpBath` or `xpBath + (0,1,0)` (checked when the bot first arrives, since the chunk may not be loaded at `VALIDATE`) |
+| `spawnPoint` | where the bot respawns (bed or respawn point). It must be **near the stations**: after a death every item, the map included, lies where the bot died, and it has 5 minutes of loaded-chunk time to get back | within ~50 blocks of `dumpChest` (otherwise warn: a death far from spawn can lose the map) |
 | `settings` | thresholds and policies, defaults in §6 and §8 | |
 
 Derived and fixed for the whole task:
@@ -64,7 +74,8 @@ The machine runs on `ClientBotTick`, which ZenithProxy only posts while **no pla
 | slot | content |
 |---|---|
 | offhand | totem. ZenithProxy `AutoTotem` (priority 13000) keeps it filled from the inventory if a spare is carried |
-| hotbar 0 | pickaxe. Optional tools (axe, shovel, shears) go in hotbar 1–3 if `settings.tools` lists them (§8.4) |
+| hotbar 0 | pickaxe. Optional tools (axe, shovel, shears) go in hotbar 1–3 if `settings.tools` lists them (§8) |
+| (optional) 2 slots | shulker boxes used as palettes (`settings.shulkers = 2`, recommended, §8) |
 | hotbar 7 | food, one stack |
 | hotbar 8 | **the map** (the task's `map_id`) |
 | the other 33 slots | blocks (minus one per optional tool or spare carried) |
@@ -72,10 +83,14 @@ The machine runs on `ClientBotTick`, which ZenithProxy only posts while **no pla
 Invariants. The machine checks them every tick, and breaking one is an event (§6).
 
 * **I1, hold discipline:** the map slot is selected **only** in state `HOLD`, and only while the bot's server position is the planned standing block. Anywhere else, any selection of hotbar 8 is undone the same tick (select hotbar 0). An update at an unplanned position rewrites finished pixels, and that cannot be repaired (build-paradigm §6).
+  * There is one exception: the use in `CREATE_MAP`. It happens before any pixel is final, so its writes are harmless junk.
+  * **On every join** (reconnect, ZenithProxy restart, after a crash) the server still has the slot selected at logout. The machine selects hotbar 0 on the first tick online. The few ticks before that rewrite pixels with the world as it was saved, which matches the map as it was saved, so they do no harm.
+  * On a server restart warning (`ServerRestartingEvent`), deselect too.
 * **I2, one map:** exactly one item with the task's `map_id`, always in hotbar 8. A copy anywhere else (another player, an item frame) also updates the map when held.
 * **I3, control locked:** from `PREPARE` until `RESTORE`, no player is the controlling player (§6.1).
 * **I4, tool never breaks:** tool durability stays above `settings.toolReserve` (default 10). A non-mending tool is swapped before then; a mending tool is mended.
 * **I5, sprint stays possible:** food stays above 6. Sprinting needs food > 6, and walking dominates the build time.
+* **I7, protected items:** ContainerService never moves the map, the tools, the food stack or the totem into a container. Deposits move block items only.
 * **I6, the machine owns movement:** while running (not `PAUSED`), it submits an `InputRequest` every bot tick at `Walker.INPUT_PRIORITY` (8000), the walk's input or "stand still". That way `AntiAFK` (5000) and `SpawnPatrol` never move the bot off a standing block.
 
 ## 4. The state machine
@@ -137,11 +152,11 @@ stateDiagram-v2
 | `PREPARE.DUMP_INVENTORY` | walks to `dumpChest` and deposits everything not part of the layout (§3). Records what it deposited (for `RESTORE`) | dump chest full → `FAILED` |
 | `PREPARE.EQUIP` | from `dumpChest`: pickaxe (and listed tools) with the most durability, a totem into the offhand. From `foodChest`: one stack of food | none available → `FAILED` |
 | `PREPARE.FETCH_MAP` | one `minecraft:map` from its restock chest into hotbar 8 | out → `PAUSED(supply: map)` |
-| `PREPARE.PLAN` | runs BuildPlanner (§5.1). This is the agent-level plan of its own task (CLAUDE.md rule 6); the website only decides which task this agent gets | |
-| `PREPARE.CREATE_MAP` | walks to the lane's first standing block (inside the cell), selects hotbar 8 and uses the empty map, then deselects at once. Records the new `map_id` from the item's `map_id` component and waits for its first `ClientboundMapItemDataPacket` | not overworld or not inside the cell → abort (the map would bind elsewhere) |
+| `PREPARE.PLAN` | runs BuildPlanner (§5.1). This is the agent-level plan of its own task (CLAUDE.md rule 6); the website only decides which task this agent gets. **Stock check:** computes the peak stock needed per color by a dry run of this same executor with full recycling, and checks it against the restock chests. It also checks tools and totems. Every shortfall is sent to the website as a supply request now, not when the bot runs into it | |
+| `PREPARE.CREATE_MAP` | walks to the lane's first standing block (inside the cell), selects hotbar 8 holding **exactly one** empty map (with more, the new map lands in another slot) and uses it, then deselects at once. Records the new `map_id` from the item's `map_id` component and waits for its first `ClientboundMapItemDataPacket` | not overworld or not inside the cell → abort (the map would bind elsewhere) |
 | `BUILD` | the trip loop (§5) | |
-| `FINAL_VERIFY` | all 16384 bytes in MapView equal the blueprint | mismatches → recorded as defects (§5.7); continue or `FAILED` per `settings.onDefect` |
-| `LOCK_MAP` | takes 1 glass pane from its chest. Opens the cartography table, puts map + pane in, takes the result (a **new** `map_id`, locked; the old item is consumed, `CartographyTableMenu`). | no pane → `PAUSED(supply: glass_pane)`; no table at `cartographyTable` → `PAUSED(station: cartography table)` |
+| `FINAL_VERIFY` | all 16384 bytes in MapView equal the blueprint, except recorded defects | other mismatches (e.g. a crash rollback undid finished trips) → back to `BUILD` at the **first trip with a mismatched pixel** (§7); recorded defects → continue or `FAILED` per `settings.onDefect` |
+| `LOCK_MAP` | **Precondition:** `FINAL_VERIFY` passed in this session, with no disconnect since. A resume in `LOCK_MAP` or `DELIVER` that finds the unlocked map in the inventory goes back to `FINAL_VERIFY`: a crash rollback can undo both the lock and the last trips, and locking then would freeze an unfinished map. Takes 1 glass pane from its chest. Opens the cartography table, puts map + pane in, takes the result (a **new** `map_id`, locked; the old item is consumed, `CartographyTableMenu`). | no pane → `PAUSED(supply: glass_pane)`; no table at `cartographyTable` → `PAUSED(station: cartography table)` |
 | `DELIVER` | puts the locked map in `productChest` and checks it arrived | chest full → `PAUSED(product chest full)` |
 | `CLEANUP` | per `settings.cleanup`: `LEAVE` (fastest) or `RECOVER` (mines the platform's remaining blocks and returns them to their chests by type) | |
 | `RESTORE` | returns tools and spare food to `dumpChest`/`foodChest`, takes back the recorded original items if `settings.restoreInventory`, restores the module settings, turns ControlLock off | |
@@ -157,7 +172,13 @@ stateDiagram-v2
 
 `inventory_plan` then splits a trip's edits into **loads** that fit the 33 block slots, ordered along the arc.
 
-The plan is deterministic, so it is recomputed on resume rather than stored (only the trip and load index are stored). Edits themselves are **not** taken from the plan: they are computed at the band from the world as it actually is (§5.4). The plan's edit counts are only estimates, used for withdrawals and for scheduling services.
+The plan is deterministic, so it is recomputed on resume rather than stored. Only the trip and load index are stored, and on resume even those yield to the map bytes (§7).
+
+* **Trip boundaries** (which standing rows go together) come from the plan.
+* **Each trip's heights** are chosen when the trip starts, against the world as it is. Among the levels that satisfy every chain, the dynamic program picks the assignment with the fewest edits.
+  * A column that already has a usable height and top costs nothing, so references keep whatever is standing.
+  * In simulation, "lowest level first" takes 20 % longer (§8, §12).
+* Edits are the difference between that assignment and the world (§5.4). The plan's counts are only estimates, used for withdrawals and for scheduling services.
 
 ### 5.2 One trip
 
@@ -176,16 +197,28 @@ VERIFY             §5.6
 
 ### 5.3 Edit policy (where, in what order, how)
 
-* **Order along the band:** a load covers one contiguous arc segment. The bot walks along the **south side** of it, where the ground is clear: rows south of the band have not been built yet. Within the segment it works **north to south**, so it never has to reach past or stand on blocks it just placed. Loads alternate west and east of the lane to keep depot legs short.
+* **Order along the band:** a load covers one contiguous arc segment, worked in slices about 4 columns wide. Within a slice the bot works **north to south**, so it never reaches past, or stands on, blocks it just placed.
+  * It stands on cells it has not edited yet: the fresh ground at the band's south edge, or band cells it will edit later.
+  * The band is up to about 9 rows deep (a trip's rows plus the ring), so the bot does not reach it all from outside. It walks into the band from the south as the north part gets done.
+  * The band surface varies by up to 3 blocks (a hole next to a 2-block stack), so walking there needs the navigator's step and jump handling.
+  * Loads alternate west and east of the lane to keep depot legs short.
+* **Layers:** every block goes in `G−1 .. G+2` (planner levels 0–3, build-paradigm §4.1). The ground block is mined for a hole (level 0) or replaced for a color at level 1.
+  * Every face the bot clicks is therefore at most at `G+2`, below its eyes at `G+2.62` while it stands on the ground.
+  * The old layout `G+1 .. G+3` would need the face at `G+3`, which `BlockPlacer.find` rejects. The simulator reports it as a physics violation on the first trip.
 * **Per column:** compare the current surface with the requirement `(h, color)`.
   1. Mine from the top down until the surface is below `h`, or until the block at `h` is the one wanted.
-  2. Place supports bottom-up up to `h−1`. Any non-`NONE` block will do, and **recycled blocks come first**: mined color blocks are used as supports and references before `filler` from the depot.
+  2. Place supports bottom-up up to `h−1`. Any non-`NONE` block will do.
+     * **Filler first:** the dirt from dug ground, then the filler chest.
+     * Then only colors with a **surplus**, meaning chest plus carried stock is more than that color's remaining demand plus one stack.
+     * In simulation, burying scarce colors as hidden supports drained their stock and stalled tight-stock builds.
   3. Place the color block last.
   * For `ANY` (reference) columns, just add or remove blocks until the surface is at `h`.
 * **Place against the face below:** every placement clicks the **UP face of the block underneath**. This keeps logs upright (`axis=y`, the "top" map color, map-color-table.md §3) and slabs as bottom slabs. It also means gravity blocks (sand, gravel, concrete powder) are always placed on support.
 * **Never place** a block whose map color is `NONE` (glass, panes, torches...). The map looks straight through it, so it does not count as height.
 * **Mining dead columns (recycling):** a column no later standing row needs is "dead". `settings.recycle`:
-  * `SCARCE` (default): mine it only if its blocks are needed. That is the case when the depot's stock of that type plus what the bot carries is short of the type's remaining plan demand.
+  * `SCARCE` (default): mine it if its color's chest plus carried stock is below that color's remaining demand (this trip and all later ones) plus one stack.
+    * **Decide when the column dies.** That is the only time it is within reach: it sits just north of the band, in the rows freed since the previous trip, up to about 9 rows. Columns that die further back are out of reach behind the built area.
+    * A column skipped when stock looked fine can never be recovered, which is why the rule keeps a one-stack margin.
   * `ALL`: always mine.
   * `NONE`: never mine; the depot then needs about 16 000+ blocks.
   Dead columns are harmless where they stand: they are north of the band, outside every later update disc.
@@ -220,7 +253,7 @@ For each standing row `k` of the trip, in increasing order:
 1. Walk to the standing block, with the map **not** selected (I1).
 2. **Check the position:** the bot's last server-confirmed position has `floor(x − centerX) = 0` and `floor(z − centerZ) = k − 64`, and no teleport or setback is pending.
 3. Select hotbar 8. Count server ticks from the tick the selection was sent. The server applies `SetCarriedItem` on receipt, then runs `MapItem.inventoryTick → update` once per server tick.
-4. Hold for `settings.holdTicks` **server** ticks (default 20; 16 are needed so that `step & 15` sweeps every column, and the simulator shows 8 leaves wrong pixels). Convert to client ticks using the TickClock TPS estimate. On 2b2t the server runs slower than 20 TPS.
+4. Hold for `settings.holdTicks` **server** ticks, **counting only ticks with hotbar 8 confirmed selected**. A higher-priority module (AutoEat at 11000) can take the hand; the count pauses and the machine reselects. Hold (default 20; 16 are needed so that `step & 15` sweeps every column, and the simulator shows 8 leaves wrong pixels). Convert to client ticks using the TickClock TPS estimate. On 2b2t the server runs slower than 20 TPS.
 5. Select hotbar 0, step one block south and repeat.
 
 Abort `HOLD`, selecting hotbar 0 first, on:
@@ -229,7 +262,9 @@ Abort `HOLD`, selecting hotbar 0 first, on:
 * a service emergency (§6);
 * a disconnect.
 
-Holding again later is safe as long as the band has not changed: in a static world every rewrite gives the same byte. So after an abort, re-hold from the aborted row. After a long absence (the bot left the lane, or was disconnected), go back through `AUDIT` of the whole trip first.
+Holding again later is safe as long as the band has not changed: in a static world every rewrite gives the same byte. So after an abort, re-hold from the aborted row.
+
+There is no need to walk back and re-audit the band after an absence. If the band did change, the affected pixels come out wrong in **this trip only**. `VERIFY` finds them, the band gets fixed, and re-holding the whole trip rewrites them. Pixels of earlier trips are outside every standing position of this trip, so they cannot be affected.
 
 ### 5.6 Verify
 
@@ -258,11 +293,13 @@ Safe points:
 
 `HOLD` can only be interrupted by `EMERGENCY` needs. `CREATE_MAP`, `LOCK_MAP` and container operations finish their current atomic step first.
 
+**Between holds, only in-place services run.** That means eating, since the food is in the hotbar. Needs that require walking somewhere wait until `VERIFY`, because the next trip starts at the depot anyway.
+
 | priority | class |
 |---|---|
 | 0 | `EMERGENCY`: life, control, map at risk. Interrupts anything, including `HOLD` |
 | 1 | `DUE_NOW`: must happen before the next action |
-| 2 | `DUE_AT_DEPOT`: done at the next `SERVICE_STOP` (the cheap moment, §8.3) |
+| 2 | `DUE_AT_DEPOT`: done at the next `SERVICE_STOP` (the cheap moment, §8) |
 
 ### 6.1 Player connects (control lock)
 
@@ -282,7 +319,7 @@ Safe points:
 | **Hungry** | `food ≤ 20 − nutrition(food item)` (eating does not waste food) or predicted `food` after the next load `≤ 7` | `DUE_AT_DEPOT` | at `SERVICE_STOP`: eat until the rule no longer holds (§6.3) |
 | **Very hungry** | `food ≤ 7` (sprint stops below 7) | `DUE_NOW` | stop at the next safe point, eat |
 | **Out of food in the inventory** | the food slot is empty, or below `settings.foodReserve` items | `DUE_AT_DEPOT` (`DUE_NOW` if hungry) | go to `foodChest`, refill one stack |
-| **Food chest empty** | ContainerService finds no food | — | keep working while `food > 7` (send `event: task warning`). At `food ≤ 7`: `PAUSED(supply: food)` at a safe spot near the food chest; recheck every 30 s. ZenithProxy `AutoEat` can still eat anything left |
+| **Food chest empty** | ContainerService finds no food | — | request supply and keep working, even at walking pace below food 7. Pausing costs more than walking slowly, and an idle bot barely burns food. At `food ≤ 3`: `PAUSED(supply: food)` at the safe spot; recheck every 30 s. ZenithProxy `AutoEat` can still eat anything left |
 | **Tool low, mending** | `durability − need(next load) < toolReserve`, where `need = blocks to mine × 1/(unbreaking+1)` | `DUE_AT_DEPOT` | §6.4 xp bath |
 | **Tool low, no mending** | same test | `DUE_AT_DEPOT` | §6.4 swap at `dumpChest` |
 | **Tool critical** | `durability ≤ toolReserve` during `EDIT` | `DUE_NOW` | stop mining. Mending: xp bath. Otherwise: swap. Then return to the same column |
@@ -291,6 +328,7 @@ Safe points:
 | **XP bath lever missing** | no lever at `xpBath` or the block above | — | warn; treat like an empty bath |
 | **Lever left on** | the lever at `xpBath` is `powered=true` while the bot is not mending (after an abort, a disconnect or a restart) | `DUE_NOW` when the bot is within reach, else `DUE_AT_DEPOT` | walk there and turn it off. Bottles thrown at an empty spot are wasted |
 | **Need blocks** | the load's withdrawal (§5.2) | normal flow | `RESTOCK` |
+| **Stock running low** | at each `RESTOCK`: for a color, chest plus carried stock is below its demand over the next 4 trips | — | request supply from the website now (amount: the shortfall + 1 stack). In simulation this look-ahead cut a tight-stock build from 9 h to 4.3 h (§12) |
 | **Restock chest empty** for a type | ContainerService | — | if the shortage only affects later loads, continue and warn. If this load needs it: first try recycling (mine dead columns of that type, if any exist and `recycle ≠ NONE`). Otherwise `PAUSED(supply: <item>)`, report, recheck every 30 s |
 | **Inventory full** | no free slot while mining, or the predicted peak `> 33` | `DUE_NOW` | finish the column, then go to the depot: deposit by type into the restock chests |
 | **Restock chest full** (deposit) | ContainerService | — | deposit into `dumpChest` instead; warn |
@@ -299,14 +337,14 @@ Safe points:
 | **Attacked by a mob** | damage without a player attacker | `EMERGENCY` | if `settings.weapon` is set and ZenithProxy `KillAura` is allowed, let KillAura kill it. Otherwise move 10 blocks away along the lane, wait 10 s, come back. Report repeated attacks (the platform should be lit or fenced) |
 | **Attacked by a player** | `ServerPlayerAttackedUsEvent` | `EMERGENCY` | per `settings.onPlayerAttack`: `DISCONNECT` (default on 2b2t: let ZenithProxy disconnect, then `PAUSED`, resume on reconnect) or `FLEE` |
 | **Stranger in visual range** | `VisualRangeEnterEvent` | report | per `settings.onStranger`: `IGNORE` (default) / `PAUSE` / `DISCONNECT` |
-| **Death** | `ClientDeathEvent` | `EMERGENCY` | ZenithProxy `AutoRespawn` respawns. Note the death position: every item is there, **including the map**. Run `RECOVER_DROPS`: re-equip from `dumpChest`/`foodChest`, walk back, collect within the 5-minute despawn time, map first. If the map is recovered, re-audit the current trip and resume. If not: **map lost** |
+| **Death** | `ClientDeathEvent` | `EMERGENCY` | ZenithProxy `AutoRespawn` respawns at `spawnPoint`. Note the death position: every item is there, **including the map**. Run `RECOVER_DROPS`: re-equip from `dumpChest`/`foodChest`, walk back, collect within the 5-minute despawn time, map first. Items only age while their chunk is loaded, so a far respawn freezes the clock until someone comes near. If the map is recovered, re-audit the current trip and resume. If not: **map lost** |
 | **Map lost** | no item with `map_id` in the inventory, and not recoverable | fatal for this map | per `settings.onMapLost`: `RESTART` (default: new empty map, `CREATE_MAP`, trip 0; the band that is still standing helps `AUDIT`) or `FAIL`. A map item with a given id cannot be remade in survival |
 | **Map moved** | the map is not in hotbar 8 (AutoEat or another module swapped it) | `DUE_NOW` | move it back before any `HOLD` |
 | **Map selected outside `HOLD`** | I1 check | `EMERGENCY` | select hotbar 0 the same tick, log who did it (the input owner) |
 | **Position setback during `HOLD`** | a teleport packet | abort hold | re-check the position, re-hold the row |
 | **Disconnect** (kick, network, server restart, manual) | `ClientDisconnectEvent` | — | `PAUSED(offline)`. Store the state (§7). ZenithProxy's `AutoReconnect` handles reconnecting; on `ClientOnlineEvent`, `RESUME` (§7). After a manual disconnect, wait for a manual reconnect |
 | **Queue** (2b2t) | `QueueStartEvent` … `QueueCompleteEvent` | — | stay `PAUSED`, report the queue position |
-| **Server restarting soon** | `ServerRestartingEvent` | `DUE_NOW` | finish or abort the current hold, then wait in place (nothing is lost) |
+| **Server restarting soon** | `ServerRestartingEvent` | `DUE_NOW` | abort the hold and **deselect the map**, then wait in place. The server saves the selected slot, and the bot should not rejoin with the map in hand |
 | **Chunk not loaded at the band** | WorldView has no chunk for a column the bot reached | — | wait for it (up to 10 s), then continue |
 | **Cancel** | `DELETE /v1/task` | `EMERGENCY` | deselect the map, then `RESTORE` with the map kept (deliver it unlocked to `productChest` if `settings.deliverOnCancel`) |
 | **Plugin or ZenithProxy restart** | startup finds `task.json` | — | `RESUME` (§7) |
@@ -316,7 +354,7 @@ Safe points:
 * Eat only at safe points. You cannot eat while holding the map (the map is selected) or with a container open.
 * The best moment is `SERVICE_STOP`, which the bot reaches once per load anyway.
 * Eat **before** a load if the hunger predicted for that load (exhaustion: sprinting 0.1 per meter, mining 0.005 per block, jumping 0.2) would take food to 7 or below. Otherwise eat when one item fits without waste.
-* Prefer high-saturation food in `foodChest`: golden carrots give 6 food + 14.4 saturation. A whole build (~18 000 m sprinting, ~26 000 blocks mined) burns about 450 food points, roughly 25 golden carrots, so one stack is enough.
+* Prefer high-saturation food in `foodChest`: golden carrots give 6 food + 14.4 saturation. A whole build (~37 km sprinting, ~7 500 blocks mined) burns about 1 000 food points, roughly 50 golden carrots. That is less than one stack, but `foodReserve` triggers one refill on the way.
 
 ### 6.4 Tool policy
 
@@ -348,31 +386,54 @@ The lane, about 20 blocks south of the map's south edge. It is outside the sampl
 1. Wait for online, in the overworld, alive.
 2. If `task.json` says `leverOn`, add the "lever left on" need (§6.2). Check the invariants. Inventory: is the map in it? If not: death, map lost. Is the layout right? If not: go to the right station. Totem in the offhand?
 3. Recompute the plan from the blueprint (deterministic).
-4. If the state was in `BUILD`: restart the **current trip** at its current load with `AUDIT` of every load already done in the trip. The world is the truth; the stored progress only says where to look. Holds already done in the trip are redone: holding again is safe and cheap.
-5. Earlier phases are idempotent and restart from their beginning (`PREPARE` steps check before acting: chest already emptied, tool already equipped, map already created, `mapId` stored).
+4. **Progress comes from the map, not from `task.json`.** Wait for the full map packet: a new holder always gets the whole 128×128 first. Resume at the **first trip that has a pixel not matching the blueprint**, recorded defects excluded.
+   * A crash rolls the world, the player and the map back to the last autosave together, so `task.json` can be trips ahead of the server. Trusting it left 1 400–1 700 wrong pixels in simulation. Reading the map left none (§12).
+   * Restarting at an earlier trip is always valid: every later trip is redone in order.
+   * If that trip's band is behind built rows (a rollback of several trips), the navigator has to cross the built area: mining and placing allowed.
+5. Within the trip: if its loads were not all done, recompute them from the world and start at load 0. Columns already right cost nothing. If they were done, go straight to the lane and hold all of the trip's rows again.
+6. Earlier phases are idempotent and restart from their beginning (`PREPARE` steps check before acting: chest already emptied, tool already equipped, map already created, `mapId` stored).
 
 ## 8. Time optimization
 
-Where the time goes, from simulations of a random-color build (build-paradigm §5, §7–8):
-* ~26 000 placements and as many breaks;
-* 50 trips × (2 × ~120 m band ↔ lane + ~130 m along the arc), about 18 000 m of walking;
-* 1–3 depot loads per trip for typical art;
-* 147 holds of 1 s each.
+Measured with the simulator (§12) on a dithered 128×128 blueprint: 59 colors, 4-color palettes per 16×16 tile, random shades.
 
-Decisions, in order of payoff:
+**Baseline: 3.45 h** of game time for one map, with these defaults:
+* stations beside the lane just south of the map (layout A);
+* `recycle = SCARCE` with ample stock;
+* cost-aware heights;
+* 20-tick holds.
 
-1. **The planner:** adaptive heights, and trips as long as the static-world constraint allows (`plan_adaptive`). This already cuts trips from 62 to 50 and placements from 40 000 to 26 000 compared with the fixed-anchor plan.
-2. **Recycle only what is scarce** (`recycle = SCARCE`). Mining a dead column only pays when its blocks are short. If the depot is well stocked, the ~10 000+ dead-column breaks are skipped entirely. The cost: blocks stay on the platform until `CLEANUP`, which can be done later by a low-priority task.
-3. **Coalesce services at the depot.** Every need that can wait (eat, refill food, swap or mend the tool, deposit) waits for the next `SERVICE_STOP`, which the bot passes once per load anyway. Look-ahead thresholds (§6.2) make sure nothing runs out before then.
-   * Place the depot, food chest, dump chest and xp bath **together, beside the lane just south of the map** (outside the sampled area). The bot passes them on every trip between band and lane, so a service costs a few seconds instead of a detour.
-4. **Tools and block choice:** mining time depends heavily on the block and tool.
-   * With a pickaxe only, planks (hardness 2) take 3 s each and wool 1.2 s, against 2 ticks for stone-type blocks with a netherite Efficiency V pickaxe.
-   * The palette should pick, for each color, the candidate block that mines fastest with the carried tools (map-color-table.md lists every block per color): concrete and terracotta over wool and wood wherever the color allows.
-   * Where a color needs wood or wool, carrying an axe or shears (`settings.tools`) costs one block slot each and pays for itself after a few dozen blocks.
-5. **Sprint everywhere** (keep `food > 7`, I5) and plan walks along the arc as one sweep per load, alternating sides of the lane.
-6. **Hold for the right length:** 20 server ticks, converted using the TPS estimate (§5.5). Do not hold for a fixed wall-clock time: on a lagging server that is too short, and on a fast one it wastes time.
-7. **Verify once per trip**, not once per row. MapView fills itself while the bot walks; a re-hold is cheap (the bot is already on the lane).
-8. **Withdraw exactly** what each load needs, plus a margin of 2 per type when slots allow. That way an `AUDIT` fix seldom costs an extra depot trip.
+What it does:
+* 37.5 km walked;
+* 21 400 blocks placed and 7 500 mined;
+* 95 depot loads over 49 trips;
+* 147 holds.
+
+Walking (sprinting) takes ~57 % of the time, placing 26 %, mining 15 %; holds, chests and eating take the rest.
+
+Decisions, measured against the baseline:
+
+| decision | effect |
+|---|---|
+| **Cost-aware heights** (§5.1) instead of "lowest level first" | −17 % (lowest-first: 4.13 h, 17 700 breaks instead of 7 500) |
+| **`recycle = SCARCE`** instead of mining every dead column | −19 % (`ALL`: 4.27 h, 21 100 breaks) |
+| **Stations beside the lane just south of the map** (layout A) instead of west of the map | −3 % (west: 3.56 h) |
+| Waiting services for the depot stop (coalescing) | no measurable effect with layout A, since every service station is already on the path. With stations elsewhere it saves the detours |
+| **Recommended: 2 shulker boxes as palettes** (`settings.shulkers = 2`) | **−14 %** (2.98 h): one load per trip instead of ~2, 26 km walked instead of 37.5. 4 boxes are slower (−10 %): handling time outweighs the few loads saved |
+| **Recommended: sprint-jump on walks over 20 m** | **−8 %** (3.16 h): ~7.1 m/s instead of 5.6, for about 50 % more hunger, which the food chest covers |
+| Shulkers + sprint-jump together | **−19 % (2.79 h)** |
+| Supply look-ahead (§6.2) under a tight stock | 4.3 h instead of 8.3–9.1 h |
+| Up-front stock check (§4.1 `PLAN`) under a tight stock | 4.3 h instead of 5.0 h |
+
+How the shulker palettes work:
+* At the depot, the bot fills the boxes with the next load's colors.
+* At the band, it places a box on fresh ground south of the band, takes what the slice needs, breaks it and picks it up.
+* A placed box is a block inside the map area. That is harmless because no hold happens until it is picked up again, and `AUDIT` checks the cell.
+* Each use costs about 4 s.
+
+Further levers not simulated:
+* **Tools for slow blocks:** planks take 3 s with a pickaxe, against 2 ticks for stone-type blocks. Pick fast-mining blocks per color (map-color-table.md), or carry an axe or shears.
+* **Withdraw exactly** per load, plus 2 per type when slots allow (implemented in the simulator; it keeps `AUDIT` fixes from forcing depot trips).
 
 ## 9. Reporting to the website (proposal, protocol 1 compatible)
 
@@ -404,3 +465,62 @@ To be added to `protocol/agent-api.md` together with the task routes (CLAUDE.md 
    * whether its anticheat allows the placement and break rate the edit policy assumes.
    
    Test both on a scratch map before the first real build.
+
+## 12. Simulation results
+
+```bash
+python3 -I doc/tools/statemachine_sim.py suite --seeds 3     # every scenario, in parallel
+python3 -I doc/tools/statemachine_sim.py one crash_rollback@hold 1
+python3 -I doc/tools/statemachine_sim.py regress             # each fix switched off under its fault
+python3 -I doc/tools/statemachine_sim.py compare             # time experiments (§8)
+```
+
+**What the model enforces:**
+* The bot does **one action at a time**, so it cannot walk for food and for placement at once.
+* Every action takes time and has physical preconditions:
+  * chests within 4.5 blocks;
+  * no eating with a container open or while holding the map;
+  * the map selected only on the standing block during `HOLD`;
+  * no walking with the map selected;
+  * no clicked face above the eyes.
+* The server runs the real map update (`SimMap`: the verified `MapItem.update`, any player column). It also tracks:
+  * world columns, chests and dropped items (5-minute despawn);
+  * the saved selected slot, which rejoins with the player;
+  * autosaves every 5 minutes, which a crash rolls the world, the player and the map back to.
+* Only `task.json` survives a ZenithProxy restart.
+* Faults arrive at random times, or at the first moment a given context holds: `kind@hold`, `@container`, `@edit`, `@mend`, `@CREATE_MAP`, `@LOCK_MAP`, `@DELIVER`.
+* A supplier plays the website, answering supply requests 10–30 minutes later.
+
+**Checks at the end:**
+* the product chest holds a locked map whose 16 384 bytes equal the blueprint;
+* no invariant was broken;
+* the lever is off;
+* the control lock is released;
+* the module settings are restored;
+* the task ended `DONE` (or `CANCELLED` when cancelled), not stuck.
+
+**Result: 56 scenarios × 3 seeds, all passing.** They cover:
+* every single fault: disconnect, graceful server restart, crash with rollback, ZenithProxy restart, death, totem pop, mob attack, player attack, player trying to take control, food chest empty, a restock chest empty, xp bath empty, lever missing, 2 % rejected placements, enderman, setback, AutoEat taking the hand, TPS drop to 11, cancel, missing cartography table or glass pane, full product chest, inventory flooded with junk, non-mending tool, tight stock (60 per color, below the peak need), slow-mining blocks;
+* 26 faults aimed at the worst moment: during a hold, a chest operation, mending, editing, `CREATE_MAP`, `LOCK_MAP` or `DELIVER`;
+* every fault at once.
+
+Faults cost 0–10 % extra time, and a tight stock 23 %. No run produced a wrong pixel.
+
+**Flaws the simulation found, now fixed above:**
+
+| flaw | how it showed | fix |
+|---|---|---|
+| Layers `G+1..G+3` need a placement face above the eyes | physics violation on the first trip | layers `G−1..G+2`, digging the ground layer (§5.3, build-paradigm §4.1) |
+| Resume trusted `task.json` | after a crash rollback: 1 536–1 792 wrong pixels in the locked map | progress from the map bytes (§7) |
+| `LOCK_MAP` after a rollback locked an older, unfinished map | crash at `DELIVER`: 81–269 wrong pixels | lock only right after a `FINAL_VERIFY` in the same session (§4.1) |
+| Holds timed by wall clock | TPS 11: 3 permanent defects | count server ticks with the map confirmed selected (§5.5) |
+| Supply discovered only when out | tight stock: 8–9 h, hours paused | stock check at `PLAN` from a dry run of this executor + look-ahead requests (§4.1, §6.2) |
+| Scarce colors buried as supports, dead columns skipped | tight stock never finished | supports from filler first; recycling decided when the column dies, with a one-stack margin (§5.3) |
+| Heights chosen lowest-first | +20 % time | cost-aware heights (§5.1) |
+
+**Limits of the model:**
+* Walking is a straight line at sprint speed. Pathing over the uneven band, and across built rows after a long rollback, is left to the navigator.
+* Times per action are estimates: place 0.15 s, break 0.25 s, chest 0.6 s + 0.15 s per stack.
+* Columns are modeled as height + top block. Hidden supports keep no identity, so recovered supports count as filler.
+* Mobs, players and enderman are coarse events.
+* 2b2t's own server behavior is not modeled (§11).

@@ -7,12 +7,12 @@ Builds on: [map-updates.md](map-updates.md) (update range, ring, timing) and [ma
 ## 1. Problem
 
 * **Input:** a blueprint giving every pixel of a 1:1 (scale 0) overworld map a `(color id, shade)` pair, with shade ∈ {LOW, NORMAL, HIGH}. That is exactly the packed byte `id·4 + shade`.
-* **World:** superflat. The ground surface height is `G` and is never dug into. There is one supply chest per block type.
+* **World:** superflat, ground block at `Y = G`. The top ground layer may be dug out (superflat has dirt below it). There is one supply chest per block type.
 * **Inventory:** 36 slots. The offhand holds a totem. The hotbar holds a pickaxe, food and the map, which leaves **33 slots for blocks**. Because the offhand is taken, the map is updated only while its hotbar slot is selected.
 * **Output:** a map item whose 16384 bytes equal the blueprint.
 * **Constraints:**
   * Reuse blocks, so the build needs far fewer than 16384 color blocks plus supports.
-  * Build only in the 3 layers `G+1 .. G+3`.
+  * Build only in 3 block layers. These are **`G .. G+2`**: the ground layer itself plus two above it. Holes dug in the ground layer serve as the lowest reference height (§4.1).
   * A classic staircase build needs columns as tall as the longest monotone run of shades, which is unbounded.
 
 ## 2. The facts it rests on
@@ -62,15 +62,34 @@ In a classic staircase every pixel is the north neighbor of the next, so heights
 * **Odd pixel `O`, final at `dy = c`.** Its north neighbor is even and sits at `dy = c + 1`, outside the disc, so it is not written. It became final `w + 1 ≥ 2` steps earlier, at `dy = b`. Its column is now a **free reference**: the bot can reset its height to whatever `O` needs, using any block.
 * **Even pixel `E`, final at `dy = b`.** Its north neighbor is odd and sits at `dy = b + 1`, which is in the ring, so it is written but is not yet final (unless `w = 1`). Its height is pinned, and that is fine: it is the odd pixel's own planned height.
 
-So each column splits into independent links. Each odd pixel hangs from a free reference, and each even pixel hangs from the odd pixel north of it. **Heights never accumulate.** One fixed assignment ("anchored") proves that three layers are enough:
+So each column splits into independent links. Each odd pixel hangs from a free reference, and each even pixel hangs from the odd pixel north of it. **Heights never accumulate.** One fixed assignment ("anchored") proves that three layers are enough. Heights below are **planner levels** 0–3, as used by the simulator. §4.1 maps them to world Y:
 
 | block | HIGH | NORMAL | LOW |
 |---|---|---|---|
-| odd pixel (its own column) | G+2 | G+2 | G+2 |
-| even pixel (its own column), relative to the odd pixel north of it at G+2 | G+3 | G+2 | G+1 |
-| free reference north of an odd pixel | G (nothing placed) | G+2 | G+3 |
+| odd pixel (its own column) | 2 | 2 | 2 |
+| even pixel (its own column), relative to the odd pixel north of it at level 2 | 3 | 2 | 1 |
+| free reference north of an odd pixel | 0 | 2 | 3 |
 
 *Heights are surface Y. Anything below the top block is filler, and fillers can be any block that does not map to `NONE`: no glass, no panes.*
+
+### 4.1 Levels in the world, and why the top layer is G+2
+
+| level | surface | how |
+|---|---|---|
+| 0 | `G−1` | the ground block is mined out: a hole; the dirt below is the surface |
+| 1 | `G` | the untouched ground, or the ground block replaced by a color block (mine it, place the color on the dirt below) |
+| 2 | `G+1` | one block on the ground |
+| 3 | `G+2` | two blocks on the ground (the lower one is any filler) |
+
+An earlier version used `G+1 .. G+3` and never dug. **That cannot be built from the ground.**
+* A block at Y is placed by clicking the UP face of the block below it, at height Y. That keeps logs upright and slabs bottom.
+* The plugin's `BlockPlacer.find` only clicks a face whose outward side faces the eyes, which stand at feet + 1.62 = `G+2.62`.
+* So the top face at `G+3` that a `G+3` block needs is out of reach from the ground.
+* With layers `G−1 .. G+2`, every face the bot clicks is at most `G+2`: always below its eyes.
+
+Digging also saves work:
+* Level 1 needs no block at all for references.
+* Every mined ground block drops dirt, which is free filler.
 
 **Re-leveling window.** After an even pixel's final update (at `k = t_E`), its column becomes the free reference for the odd pixel south of it, which is final at `t_E + w + 1`. Between those two updates the column must be re-leveled to the reference height. That means adding fillers on top or mining the top off; the color no longer matters. During that window the column is never written: it is even and in the ring, or outside the disc.
 
@@ -84,7 +103,7 @@ The band is about 120 blocks from the standing position, so the bot cannot edit 
 
 **A trip can always cover at least 2 positions,** because every re-level window spans at least 2 steps (`w + 1 ≥ 2`). It can cover more when no column needs a re-level inside it.
 
-**Adaptive heights (recommended planner).** In a static world, the pixels finalized during one trip form short chains in each column. Each chain hangs from a free reference: a pixel finalized in an earlier trip, an odd pixel that becomes final later, or row −1. `solve_trip()` runs a 4-state dynamic program per chain over heights `{G … G+3}` (pixel tops `≥ G+1`), preferring lower stacks. The planner greedily extends a trip while every chain still fits. This needs fewer trips and far fewer block edits than the anchored table, and still only uses G+1..G+3.
+**Adaptive heights (recommended planner).** In a static world, the pixels finalized during one trip form short chains in each column. Each chain hangs from a free reference: a pixel finalized in an earlier trip, an odd pixel that becomes final later, or row −1. `solve_trip()` runs a 4-state dynamic program per chain over levels `0 … 3` (pixel tops at level ≥ 1). The executor ([build-state-machine.md](build-state-machine.md) §5.1) picks, among the feasible levels, the ones that need the fewest edits against the world as it stands. The planner greedily extends a trip while every chain still fits. This needs fewer trips and far fewer block edits than the anchored table, and still only uses the 3 layers.
 
 Simulated results (the default columns use 16 update ticks per position, 147 standing positions, 0 wrong pixels in every run):
 
@@ -96,7 +115,7 @@ Simulated results (the default columns use 16 update ticks per position, 147 sta
 | image-like (shade regions) | adaptive | 57 | 27 267 | 854 | 455 + 1 251 (66) |
 | all NORMAL | adaptive (64-step cap) | 3 | 16 635 | 8 444 | 304 + 8 237 (168) |
 
-A 4th layer (`top = G+4`) cuts random art to 36–39 trips. That is the trade-off if 3 layers is not a hard limit. For art with long flat runs, cap the steps per trip by what the inventory can carry, not by feasibility.
+A 4th layer (level 4) cuts random art to 36–39 trips. That is the trade-off if 3 layers is not a hard limit. For art with long flat runs, cap the steps per trip by what the inventory can carry, not by feasibility.
 
 Compare a classic staircase: 16 384 color blocks plus up to tens of thousands of supports, all standing at once, with columns far taller than 3.
 
