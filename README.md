@@ -29,3 +29,7 @@ Copy the jar into the `plugins/` folder next to the ZenithProxy launcher and res
 
 - Wiki: https://wiki.2b2t.vc/Plugins/
 - JavaDocs: https://maven.2b2t.vc/javadoc/releases/com/zenith/ZenithProxy/26.3.0-SNAPSHOT
+
+## License
+
+[GPL-3.0](LICENSE)
