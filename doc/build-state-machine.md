@@ -31,7 +31,7 @@ Contents:
 | `dumpChest` | where the bot's original items go, and where pickaxes (and other tools) and totems come from | |
 | `foodChest` | unlimited food | |
 | `productChest` | where the locked map goes | |
-| `cartographyTable` | position of a cartography table. **Not in the original list, but locking needs one** (vanilla has no other way to lock a map). If absent: take a `cartography_table` item from a restock chest, place it beside the product chest, use it, mine it back. | |
+| `cartographyTable` | position of the fixed cartography table used to lock the map (vanilla has no other way to lock one) | reachable; checked to be a `cartography_table` when the bot arrives at `LOCK_MAP` |
 | `xpBath` | the block the bot stands in (feet) to be mended. The bath's **lever** is in that block or the block above it. While the lever is on, XP bottles are thrown and are guaranteed to break on the bot; turning it off stops them | a lever is at `xpBath` or `xpBath + (0,1,0)` (checked when the bot first arrives, since the chunk may not be loaded at `VALIDATE`) |
 | `settings` | thresholds and policies, defaults in §6 and §8 | |
 
@@ -141,7 +141,7 @@ stateDiagram-v2
 | `PREPARE.CREATE_MAP` | walks to the lane's first standing block (inside the cell), selects hotbar 8 and uses the empty map, then deselects at once. Records the new `map_id` from the item's `map_id` component and waits for its first `ClientboundMapItemDataPacket` | not overworld or not inside the cell → abort (the map would bind elsewhere) |
 | `BUILD` | the trip loop (§5) | |
 | `FINAL_VERIFY` | all 16384 bytes in MapView equal the blueprint | mismatches → recorded as defects (§5.7); continue or `FAILED` per `settings.onDefect` |
-| `LOCK_MAP` | takes 1 glass pane from its chest. Opens the cartography table, puts map + pane in, takes the result (a **new** `map_id`, locked; the old item is consumed, `CartographyTableMenu`). Places and removes the table if it had to bring one | no pane → `PAUSED(supply: glass_pane)` |
+| `LOCK_MAP` | takes 1 glass pane from its chest. Opens the cartography table, puts map + pane in, takes the result (a **new** `map_id`, locked; the old item is consumed, `CartographyTableMenu`). | no pane → `PAUSED(supply: glass_pane)`; no table at `cartographyTable` → `PAUSED(station: cartography table)` |
 | `DELIVER` | puts the locked map in `productChest` and checks it arrived | chest full → `PAUSED(product chest full)` |
 | `CLEANUP` | per `settings.cleanup`: `LEAVE` (fastest) or `RECOVER` (mines the platform's remaining blocks and returns them to their chests by type) | |
 | `RESTORE` | returns tools and spare food to `dumpChest`/`foodChest`, takes back the recorded original items if `settings.restoreInventory`, restores the module settings, turns ControlLock off | |
@@ -400,8 +400,7 @@ To be added to `protocol/agent-api.md` together with the task routes (CLAUDE.md 
 ## 11. Open decisions
 
 1. **Where the planner runs.** CLAUDE.md rule 6 puts "all planning" in the website. The trip plan is single-map execution logic, deterministic from the blueprint, and needed again on every resume. This design runs it in the agent (`PREPARE.PLAN`). The alternative: the website runs it and sends the plan in the task, and the agent only splits loads.
-2. **Cartography table:** a fixed station (simplest), or carried and placed per task (one restock chest more).
-3. **2b2t specifics not yet tested:**
+2. **2b2t specifics not yet tested:**
    * whether its server loads chunks for map updates 108–128 blocks from the holder, as vanilla does (map-updates.md §5);
    * whether its anticheat allows the placement and break rate the edit policy assumes.
    
