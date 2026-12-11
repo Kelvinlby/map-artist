@@ -44,7 +44,7 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * <p>
  * <b>Pauses:</b> {@code offline} resumes on the next {@code ClientOnlineEvent}; {@code manual} (module disabled) on
  * enable; {@code control released} on {@link #relockControl()}; {@code defect: ...} (finished pixels changed outside
- * a hold) only by toggling the module off and on; {@code server restarting} rechecks after 5 minutes; every other
+ * a hold) only by toggling the module off and on; {@code server restarting...} rechecks after 5 minutes; every other
  * reason (supply, station, product chest full, errors) rechecks every 30 s by resuming, which retries the step.
  * <p>
  * <b>Endings:</b> FAILED and CANCELLED are terminal at once (a new task may be started), and the machine then runs the
@@ -123,6 +123,11 @@ public final class BuildMachine implements TaskRunner {
 				logOnce("stand still", e);
 			}
 		}
+	}
+
+	/** Plugin shutdown: write the task record one last time. */
+	public synchronized void shutdown() {
+		if (run != null) save(run);
 	}
 
 	/** Load task.json at plugin start; a stored non-terminal task resumes once online. */
@@ -397,7 +402,7 @@ public final class BuildMachine implements TaskRunner {
 			startResume(r);
 			return;
 		}
-		long wait = reason.equals("server restarting") ? RESTART_RECHECK_MS : RECHECK_MS;
+		long wait = reason.startsWith("server restarting") ? RESTART_RECHECK_MS : RECHECK_MS;
 		if (System.currentTimeMillis() - r.pausedAtMs >= wait) startResume(r);
 	}
 
@@ -650,7 +655,7 @@ public final class BuildMachine implements TaskRunner {
 		} catch (RuntimeException e) {
 			logOnce("deselect on restart warning", e);
 		}
-		if (r.record.state != State.PAUSED) pause(r, "server restarting", null);
+		// the service layer raises an EMERGENCY need for it and waits in place; the map is already deselected
 	}
 
 	/** For the phases: the trip at an index. */

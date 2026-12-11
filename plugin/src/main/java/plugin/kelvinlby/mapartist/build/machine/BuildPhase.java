@@ -95,6 +95,7 @@ final class BuildPhase {
 
 	private static void startLoad(Run r, Load load) {
 		r.load = load;
+		r.loadStocked = false;
 		r.pending = null;
 		r.audit = null;
 		r.auditRounds = 0;
@@ -202,11 +203,13 @@ final class BuildPhase {
 				r.transferIndex++;
 			}
 			case 2 -> {
-				Map<String, Integer> want = new LinkedHashMap<>(r.load.withdraw());
+				// Load.withdraw is already net of what the bot carries: take it as is, once per load; a later RESTOCK of
+				// the same load (an edit ran out) only takes the extra items
+				Map<String, Integer> want = new LinkedHashMap<>(r.loadStocked ? Map.of() : r.load.withdraw());
 				r.extraWithdraw.forEach((k, v) -> want.merge(k, v, Integer::sum));
 				Map<BlockPos, Map<String, Integer>> byChest = new LinkedHashMap<>();
 				for (Map.Entry<String, Integer> e : want.entrySet()) {
-					int need = e.getValue() - Inventory.count(e.getKey());
+					int need = e.getValue();
 					if (need <= 0) continue;
 					BlockPos chest = t.restockChests.get(e.getKey());
 					if (chest == null) {
@@ -222,6 +225,7 @@ final class BuildPhase {
 			case 3 -> {
 				if (r.transferIndex >= r.transfers.size()) {
 					r.extraWithdraw.clear();
+					r.loadStocked = true;
 					r.stage = 4;
 					return;
 				}

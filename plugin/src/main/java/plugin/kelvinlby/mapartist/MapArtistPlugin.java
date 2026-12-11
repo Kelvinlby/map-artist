@@ -4,6 +4,8 @@ import com.zenith.plugin.api.Plugin;
 import com.zenith.plugin.api.PluginAPI;
 import com.zenith.plugin.api.ZenithProxyPlugin;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
+import plugin.kelvinlby.mapartist.build.io.MapView;
+import plugin.kelvinlby.mapartist.build.machine.BuildMachine;
 import plugin.kelvinlby.mapartist.navigate.WalkLab;
 import plugin.kelvinlby.mapartist.navigate.Walker;
 import plugin.kelvinlby.mapartist.config.ConfigStore;
@@ -32,6 +34,8 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
     public static Walker WALKER;
     /** The build machine (one map-art task at a time); null until created at load. The agent API reads it. */
     public static plugin.kelvinlby.mapartist.build.TaskRunner TASKS;
+    /** The same machine as {@link #TASKS}, for the module (ticks, enabled state); null if it could not be created. */
+    public static BuildMachine MACHINE;
 
     @Override
     public void onLoad(PluginAPI pluginAPI) {
@@ -46,8 +50,21 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
             LOG.error("Failed to load config from {}, using defaults (file left untouched)", CONFIG.file(), e);
         }
 
-        pluginAPI.registerModule(new MapArtistModule());
         WALKER = new Walker();
+        try {
+            MapView.init();
+        } catch (Exception e) {
+            LOG.error("Failed to start the map data view", e);
+        }
+        // the machine before the module: registering the module may enable it at once, which resumes a stored task
+        try {
+            MACHINE = new BuildMachine();
+            TASKS = MACHINE;
+            MACHINE.loadStored();
+        } catch (Exception e) {
+            LOG.error("Failed to create the build machine; tasks are unavailable", e);
+        }
+        pluginAPI.registerModule(new MapArtistModule());
         WalkLab.startIfAsked(WALKER);
 
         API = new AgentApiServer(CONFIG);
@@ -65,6 +82,7 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
 
     private static void shutdown() {
         API.stop();
+        if (MACHINE != null) MACHINE.shutdown();
         WALKER.shutdown();
         if (!CONFIG.isSynced()) return; // load failed and nothing was edited: keep the user's file as is
         try {

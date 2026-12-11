@@ -144,8 +144,8 @@ final class PreparePhase {
 		if (s == Status.DONE) r.go(next);
 		else if (s == Status.FAILED) {
 			Activity a = r.finished;
-			if (a.missingItem() != null) r.pause("supply: " + a.missingItem(), a.missingItem());
-			else if (failOnError) r.fail(key + ": " + a.failure());
+			// EQUIP: no pickaxe / totem / food -> supply pause; DUMP_INVENTORY: dump chest full -> FAILED (§4.1)
+			if (a.missingItem() != null && !failOnError) r.pause("supply: " + a.missingItem(), a.missingItem());
 			else r.fail(key + ": " + a.failure());
 		}
 	}
@@ -163,7 +163,7 @@ final class PreparePhase {
 		} else if (s == Status.FAILED) {
 			Activity a = r.finished;
 			if (a.missingItem() != null) r.pause("supply: " + a.missingItem(), a.missingItem());
-			else r.pause("fetch map: " + a.failure(), null);
+			else r.pause("supply: " + MAP + " (" + a.failure() + ")", MAP); // take() names no missing item
 		}
 	}
 

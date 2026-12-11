@@ -3,6 +3,7 @@ package plugin.kelvinlby.mapartist.build.machine;
 import plugin.kelvinlby.mapartist.MapArtistPlugin;
 import plugin.kelvinlby.mapartist.build.Activity;
 import plugin.kelvinlby.mapartist.build.BuildContext;
+import plugin.kelvinlby.mapartist.build.Cell;
 import plugin.kelvinlby.mapartist.build.TaskRecord;
 import plugin.kelvinlby.mapartist.build.TaskRecord.State;
 import plugin.kelvinlby.mapartist.build.edit.Audit;
@@ -65,6 +66,8 @@ final class Run {
 	List<ColumnEdit> pending;
 	Audit audit;
 	int auditRounds, editFailures, verifyRounds;
+	/** RESTOCK took the current load's withdrawal already (a later RESTOCK of it takes only the extra items). */
+	boolean loadStocked;
 	/** VERIFY sent the bot back to fix band columns: after that load, hold the trip again. */
 	boolean fixing;
 	/** Extra items to withdraw at the next RESTOCK (an edit ran out of them). */
@@ -119,6 +122,8 @@ final class Run {
 		if (ctx == null) {
 			ctx = new BuildContext(record, machine.store(), MapArtistPlugin.WALKER, new WorldView(record.task.cell()), machine.clock(),
 				(kind, reason, detail) -> machine.emit(this, kind, reason, detail));
+			Cell cell = record.task.cell();
+			plugin.kelvinlby.mapartist.build.io.Containers.avoid(cell::sampled); // container walks stay off the map
 		}
 		return ctx;
 	}
