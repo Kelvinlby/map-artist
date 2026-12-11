@@ -54,7 +54,7 @@ src/main/java/plugin/kelvinlby/mapartist/
 - One walk at a time; inputs go through `INPUTS` at `Walker.INPUT_PRIORITY`, item switches through `INVENTORY`. While a block is mined/placed/clicked the look is on the block and the planned keys are re-picked to push the same way.
 - Input/inventory priority 8000: above AntiAFK (5000, on by default, walks and sneaks), SpawnPatrol and ZenithProxy's pathfinder (7000); below Click, AutoEat, AutoArmor, AutoTotem. AntiAFK's occasional hand swing (50000) takes a single tick.
 - `Walker.trace()` keeps the last 200 ticks (keys, look, body, step) for debugging.
-- Test harness `navigate/WalkLab`: off unless env `MAPARTIST_WALKLAB` or file `plugins/map-artist/walklab.port` (in ZenithProxy's working dir, e.g. `plugin/run/`) holds a port; then `GET /walk?x=&y=&z=[&mode=&mine=&place=&interact=&timeout=]`, `/state`, `/trace`, `/cancel` on 127.0.0.1. Gradle's `run` does not pass env vars through, so use the file. Used to test against a local offline Paper 26.3 server (offline account in `run/config.json`).
+- Test harness `navigate/WalkLab`: off unless env `MAPARTIST_WALKLAB` or file `plugins/map-artist/walklab.port` (in ZenithProxy's working dir, e.g. `plugin/run/`) holds a port; then `GET /walk?x=&y=&z=[&mode=&mine=&place=&interact=&timeout=]`, `/state`, `/trace`, `/cancel` on 127.0.0.1. Gradle's `run` does not pass env vars through, so use the file. Driven by `plugin/walklab/lab.sh` (setup / start / test / stop): a local offline Paper 26.3 server and 22 test courses; see its README. Run it after changing the walker.
 - Not ported: flight, highway travel, paired mining (PacketMine), entity avoidance (planner still supports `Avoid`), airplace, air-supply tracking (assumed full), incident logs.
 
 ### Config
