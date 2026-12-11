@@ -30,6 +30,8 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
     public static AgentApiServer API;
     /** The walking navigator: walks the bot to a block, mining, bridging and opening doors on the way. */
     public static Walker WALKER;
+    /** The build machine (one map-art task at a time); null until created at load. The agent API reads it. */
+    public static plugin.kelvinlby.mapartist.build.TaskRunner TASKS;
 
     @Override
     public void onLoad(PluginAPI pluginAPI) {
