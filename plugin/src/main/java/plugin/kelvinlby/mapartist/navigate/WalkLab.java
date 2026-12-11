@@ -29,7 +29,7 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * <ul>
  *   <li>{@code GET /walk?x=&y=&z=[&mode=&mine=&place=&interact=&noFall=&timeout=]}: walks there, answers when done</li>
  *   <li>{@code GET /state}: the bot's position, ground, pose, held slot and the walker's status</li>
- *   <li>{@code GET /cancel}</li>
+ *   <li>{@code GET /cancel}: stops a walk, or lets go of the block held after one</li>
  * </ul>
  * Not part of the agent protocol; never started in normal use.
  */
@@ -76,7 +76,7 @@ public final class WalkLab {
 			Walker.Options o = new Walker.Options(
 				q.containsKey("mode") ? Mode.valueOf(q.get("mode").toUpperCase(Locale.ROOT)) : d.mode(),
 				bool(q, "mine", d.mine()), bool(q, "place", d.place()), bool(q, "interact", d.interact()), bool(q, "inventory", d.inventory()),
-				d.scaffold(), avoid, bool(q, "noFall", d.noFall()), d.stuckMillis());
+				d.scaffold(), avoid, bool(q, "noFall", d.noFall()), d.stuckMillis(), bool(q, "hold", d.hold()));
 			long timeout = q.containsKey("timeout") ? Long.parseLong(q.get("timeout")) : 120;
 			long start = System.currentTimeMillis();
 			var future = walker.walkTo(x, y, z, o);
@@ -94,9 +94,9 @@ public final class WalkLab {
 	}
 
 	private static String state(Walker walker) {
-		return String.format(Locale.ROOT, "pos %.3f %.3f %.3f ground %s pose %s sprint %s held %d hp %.1f walking %s status %s",
+		return String.format(Locale.ROOT, "pos %.3f %.3f %.3f ground %s pose %s sprint %s held %d hp %.1f walking %s holding %s status %s",
 			BOT.getX(), BOT.getY(), BOT.getZ(), BOT.isOnGround(), BOT.getPose(), BOT.isSprinting(),
-			CACHE.getPlayerCache().getHeldItemSlot(), CACHE.getPlayerCache().getThePlayer().getHealth(), walker.active(), walker.status());
+			CACHE.getPlayerCache().getHeldItemSlot(), CACHE.getPlayerCache().getThePlayer().getHealth(), walker.active(), walker.holding(), walker.status());
 	}
 
 	private static boolean bool(Map<String, String> q, String key, boolean fallback) {

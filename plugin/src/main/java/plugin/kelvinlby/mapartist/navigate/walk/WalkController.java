@@ -240,16 +240,16 @@ public final class WalkController {
 		}
 		boolean grounded = b.onGround || swimming || WalkPhysics.climbing(world, b);
 
-		// At the goal: the feet anywhere in the goal block's cube, standing - or held by a climb, only when the goal is a
-		// cell of the climb. No centring: steering for a spot inside it rocked back and forth over it.
+		// At the goal: the feet in the goal block's cube, standing - or held by a climb, only when the goal is a cell of the
+		// climb - and coming to rest there (arrive).
 		boolean settled = b.onGround || grounded && (swimming || cells.cell(node.getX(), node.getY(), node.getZ()).climb());
-		if (goal != null && settled && goal.contains(b.x, b.y, b.z)) return command(stop(b), null, "arrived", Signal.ARRIVED, 0);
+		if (goal != null && settled && goal.contains(b.x, b.y, b.z)) return arrive(world, p, b, false);
 		if (path == null) return replan(b, -1, "waiting for a path");
 
 		advance(world, cells, b, node, grounded);
 		if (index >= steps.size()) {
 			if (path.complete() && goal != null && goal.y() == null && node.getX() == goal.x() && node.getZ() == goal.z()) {
-				return command(stop(b), null, "arrived", Signal.ARRIVED, 0);
+				return arrive(world, p, b, false);
 			}
 			if (goal != null && goal.reached(node.getX(), node.getY(), node.getZ())) {
 				// In the goal's cell but the feet not in its cube: on a climb, on into it; on a floor low in the cube under
@@ -258,7 +258,7 @@ public final class WalkController {
 					Vec3 centre = new Vec3(goal.x() + 0.5, b.y, goal.z() + 0.5);
 					return command(steerClimbing(world, p, b, centre, b.y < goal.y() + 0.05, false), null, "climbing into the goal", Signal.NONE, 0);
 				}
-				if (b.onGround) return command(stop(b), null, "arrived", Signal.ARRIVED, 0);
+				if (b.onGround) return arrive(world, p, b, true);
 			}
 			return replan(b, -1, path.complete() ? "off the end of the path" : "planning on from the end of the path");
 		}
@@ -320,6 +320,58 @@ public final class WalkController {
 			return new Command(c.input(), c.action(), c.status(), Signal.REPLAN, replanPendingFrom, 0);
 		}
 		return c;
+	}
+
+	/**
+	 * In the goal block: arrived once the body comes to rest in it - the coast, a climb's slide or a swimmer's bob worked
+	 * out with the keys that hold it there ({@link #holdKeys}) never leaves it - else steered for the block's middle,
+	 * pressing only where a press brings the rest nearer it ({@link #approach}). A body arriving at speed was reported
+	 * there and coasted out of the block, or off the edge of a platform. {@code column}: the feet rest low in the goal's
+	 * cell, under its cube (a path block, farmland): only the column counts.
+	 */
+	private Command arrive(BlockSource world, Params p, Body b, boolean column) {
+		if (restsInGoal(world, p, b, column)) return command(holdKeys(world, b), null, "arrived", Signal.ARRIVED, 0);
+		Vec3 centre = new Vec3(goal.x() + 0.5, b.y, goal.z() + 0.5);
+		Input in;
+		if (WalkPhysics.climbing(world, b) && !b.onGround) in = steerClimbing(world, p, b, centre, false, true);
+		else in = approach(world, p, b, centre);
+		if (swimming) in = new Input(in.yaw(), in.forward(), in.strafe(), holdKeys(world, b).jump(), false, false);
+		return command(in, null, "settling into the goal", Signal.NONE, 0);
+	}
+
+	/** Whether the body, held by {@link #holdKeys} from now on, stays in the goal block (its column, with {@code column}). */
+	private boolean restsInGoal(BlockSource world, Params p, Body b, boolean column) {
+		Body probe = b.copy();
+		for (int t = 0; t < COAST_TICKS; t++) {
+			WalkPhysics.tick(world, p, probe, holdKeys(world, probe));
+			boolean in = column ? Mth.floor(probe.x) == goal.x() && Mth.floor(probe.z) == goal.z() && Math.abs(probe.y - b.y) < 0.1
+				: goal.contains(probe.x, probe.y, probe.z);
+			if (!in) return false;
+		}
+		return true;
+	}
+
+	/**
+	 * The keys that keep a body where it is: on a climb, sneak (which stops the slide; not in scaffolding, which it sinks
+	 * through); in water, the jump key while the feet are under the goal's height (a swimmer bobbing at the top of its
+	 * block, at the surface or below); else let go, sneak held where the coast would carry it off an edge.
+	 */
+	public Input holdKeys(BlockSource world, Body b) {
+		if (WalkPhysics.waterHeight(world, b.box()) >= 0) {
+			boolean low = goal == null || goal.y() == null || b.y < goal.y() + 0.1;
+			return new Input(lastYaw, 0, 0, low, false, false);
+		}
+		if (WalkPhysics.climbing(world, b) && !b.onGround && !WalkPhysics.isScaffolding(world, Mth.floor(b.x), Mth.floor(b.y), Mth.floor(b.z))) {
+			return new Input(lastYaw, 0, 0, false, true, false);
+		}
+		Input off = new Input(lastYaw, 0, 0, false, false, false);
+		if (!b.onGround || onScaffolding(world, b) || params == null) return off;
+		Body probe = b.copy();
+		for (int t = 0; t < 12; t++) {
+			WalkPhysics.tick(world, params, probe, off);
+			if (!probe.onGround) return new Input(lastYaw, 0, 0, false, true, false);
+		}
+		return off;
 	}
 
 	/**

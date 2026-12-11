@@ -4,7 +4,9 @@
 #
 #   lab.sh setup <paper-dir|server.jar>   create server/ from a Paper 26.3 jar (a dir also copies its cache/libraries/versions)
 #   lab.sh start                          start the server and ZenithProxy, wait until the bot is in game
+#   lab.sh restart                        after a plugin change: rebuild and restart ZenithProxy (server keeps running)
 #   lab.sh test [course...]               run courses (all when none); results in out/results.txt, traces in out/
+#   lab.sh precise                        the precision courses only (where the bot comes to rest vs the goal block)
 #   lab.sh mc "<command>"...              send server console commands
 #   lab.sh stop                           stop both and put plugin/run back as it was
 set -u
@@ -73,10 +75,20 @@ PY
   (cd "$SRV" && nohup sh -c "tail -n0 -F console.in | java -Xmx1G -jar server.jar nogui" > "$OUT/server.out" 2>&1 &)
   for i in $(seq 1 60); do grep -q "Done (" "$OUT/server.out" 2>/dev/null && break; sleep 2; done
   mc "whitelist off" "gamerule advance_time false" "gamerule advance_weather false" "time set day"
+  start_proxy
+}
+
+start_proxy() { # ZenithProxy with the freshly built plugin; waits until the bot is in game
   (cd "$PLUGIN" && nohup ./gradlew run --console=plain > "$OUT/zenith.out" 2>&1 &)
   for i in $(seq 1 90); do api state 2>/dev/null | grep -q "hp 20" && break; sleep 2; done
   sleep 2
   echo "bot: $(api state)"
+}
+
+restart() { # after a plugin change: ZenithProxy rebuilt and restarted, the server left running
+  pkill -f "ZenithProxy-.*SNAPSHOT.jar" 2>/dev/null
+  sleep 4
+  start_proxy
 }
 
 stop() {
@@ -93,19 +105,28 @@ stop() {
 X=200
 prep() { # Z: bot to the row (so its chunks load), clear it, restore flat ground, reset the bot
   local Z=$1
-  mc "tp $BOT 220 -60 $Z"; sleep 3
+  api cancel >/dev/null; mc "tp $BOT 220 -60 $Z"; sleep 3
   mc "fill 190 -60 $((Z-12)) 250 -46 $((Z+12)) air" "fill 190 -45 $((Z-12)) 250 -31 $((Z+12)) air" \
      "fill 190 -63 $((Z-12)) 250 -62 $((Z+12)) dirt" "fill 190 -61 $((Z-12)) 250 -61 $((Z+12)) grass_block" \
      "clear $BOT" "effect clear $BOT" "kill @e[type=item]"
 }
-tpbot() { mc "tp $BOT $1 $2 $3 -90 0"; sleep 3; }
+tpbot() { api cancel >/dev/null; mc "tp $BOT $1 $2 $3 -90 0"; sleep 3; }
 walk() { # name query: walks, records outcome, position, health and new server movement warnings
   local name=$1 q=$2
   local before=$(grep -cE "moved too quickly|moved wrongly" "$OUT/server.out")
   local r=$(api "walk?$q")
   local after=$(grep -cE "moved too quickly|moved wrongly" "$OUT/server.out")
   api trace | awk '/start:/{b=""} {b=b $0 "\n"} END{printf "%s", b}' > "$OUT/trace-$name.txt"
-  echo "$name | $(echo "$r" | cut -d'|' -f1)| $(echo "$r" | grep -oE 'pos [-0-9. ]+|hp [0-9.]+' | tr '\n' ' ')| server warnings $((after-before))" | tee -a "$OUT/results.txt"
+  # Where the bot rests 2 s later, as a block, against the goal's block (y left out for a column goal)
+  sleep 2
+  local rest=$(api state | grep -oE 'pos [-0-9. ]+' | awk '{printf "%d %d %d", int($2 >= 0 ? $2 : $2 - (int($2) != $2)), int($3 >= 0 ? $3 : $3 - (int($3) != $3)), int($4 >= 0 ? $4 : $4 - (int($4) != $4))}')
+  local gx=$(echo "$q" | grep -oE '(^|&)x=-?[0-9]+' | cut -d= -f2) gy=$(echo "$q" | grep -oE '(^|&)y=-?[0-9]+' | cut -d= -f2) gz=$(echo "$q" | grep -oE '(^|&)z=-?[0-9]+' | cut -d= -f2)
+  local exact="-"
+  if echo "$r" | grep -q ARRIVED; then
+    set -- $rest
+    if [ "$1" = "$gx" ] && [ "$3" = "$gz" ] && { [ -z "$gy" ] || [ "$2" = "$gy" ]; }; then exact="exact"; else exact="OFF ($rest vs $gx ${gy:-*} $gz)"; fi
+  fi
+  echo "$name | $(echo "$r" | cut -d'|' -f1)| $(echo "$r" | grep -oE 'pos [-0-9. ]+|hp [0-9.]+' | tr '\n' ' ')| server warnings $((after-before)) | rest $exact" | tee -a "$OUT/results.txt"
 }
 
 t_flat() { local Z=1000; prep $Z; for m in performance balanced efficiency; do tpbot $X -60 $Z.5; walk flat-$m "x=$((X+25))&y=-60&z=$Z&mode=$m&timeout=30"; done; }
@@ -129,13 +150,23 @@ t_lava() { local Z=1680; prep $Z; mc "fill 205 -61 $((Z-1)) 207 -61 $((Z+1)) lav
 t_boxed() { local Z=1720; prep $Z; mc "fill 198 -61 $((Z-2)) 202 -57 $((Z+2)) bedrock" "fill 199 -60 $((Z-1)) 201 -58 $((Z+1)) air"; tpbot $X -60 $Z.5; walk boxed "x=$((X+12))&y=-60&z=$Z&timeout=40"; }
 t_cancel() { local Z=1760; prep $Z; tpbot $X -60 $Z.5; (sleep 1.5; api cancel >/dev/null) & walk cancel "x=$((X+40))&y=-60&z=$Z&timeout=40"; sleep 1; echo "  after cancel: $(api state | cut -c1-80)" | tee -a "$OUT/results.txt"; }
 t_crawl() { local Z=1800; prep $Z; mc "fill 204 -60 $((Z-40)) 212 -57 $((Z+40)) stone" "fill 205 -60 $Z 212 -60 $Z air" "setblock 205 -59 $Z oak_trapdoor[facing=west,half=bottom,open=true]" "setblock 204 -60 $Z air" "setblock 204 -59 $Z air"; tpbot $X -60 $Z.5; walk crawl "x=$((X+16))&y=-60&z=$Z&mine=false&place=false&timeout=60"; }
-ALL="flat diag detour stepup stairs drop parkour parkour3 ladder door gate mine bridge pillar water minedown long lava boxed cancel crawl"
+# Precision: goals the bot must come to rest in exactly
+t_dirs() { local Z=1840; prep $Z; local i=0; for d in "12 0" "-12 0" "0 10" "0 -10" "9 9" "-9 9" "9 -9" "-9 -9" "11 4" "-5 11"; do set -- $d; tpbot 220 -60 $Z.5; walk dir$i "x=$((220+$1))&y=-60&z=$((Z+$2))&mode=performance&timeout=30"; i=$((i+1)); done; }
+t_edge() { local Z=1880; prep $Z; mc "fill 196 -51 $Z 212 -51 $Z stone"; tpbot 198 -50 $Z.5; walk edge-end "x=212&y=-50&z=$Z&mode=performance&mine=false&place=false&timeout=30"; mc "fill 214 -51 $((Z+3)) 214 -51 $((Z+3)) stone" "fill 196 -51 $((Z+3)) 212 -51 $((Z+3)) stone"; tpbot 198 -50 $((Z+3)).5; walk edge-mid "x=205&y=-50&z=$((Z+3))&mode=performance&mine=false&place=false&timeout=30"; }
+t_ladderstop() { local Z=1920; prep $Z; mc "fill 206 -60 $((Z-3)) 210 -52 $((Z+3)) stone" "fill 205 -60 $Z 205 -52 $Z ladder[facing=west]"; tpbot $X -60 $Z.5; walk ladder-mid "x=205&y=-56&z=$Z&mine=false&place=false&timeout=40"; }
+t_waterstop() { local Z=1960; prep $Z; mc "fill 205 -63 $((Z-3)) 215 -61 $((Z+3)) water"; tpbot $X -60 $Z.5; walk water-surface "x=210&y=-61&z=$Z&mine=false&place=false&timeout=40"; }
+t_floors() { local Z=2000; prep $Z; mc "setblock 210 -60 $Z stone_slab" "setblock 210 -61 $((Z+3)) soul_sand" "setblock 210 -60 $((Z+6)) oak_stairs[facing=east]" "setblock 210 -60 $((Z+9)) white_carpet"; tpbot $X -60 $Z.5; walk slab "x=210&y=-60&z=$Z&timeout=30"; tpbot $X -60 $Z.5; walk soulsand "x=210&y=-61&z=$((Z+3))&timeout=30"; tpbot $X -60 $Z.5; walk stair-top "x=210&y=-60&z=$((Z+6))&timeout=30"; tpbot $X -60 $Z.5; walk carpet "x=210&y=-60&z=$((Z+9))&timeout=30"; }
+t_column() { local Z=2040; prep $Z; tpbot $X -60 $Z.5; walk column "x=$((X+20))&z=$((Z+5))&mode=performance&timeout=30"; }
+PRECISE="dirs edge ladderstop waterstop floors column"
+ALL="flat diag detour stepup stairs drop parkour parkour3 ladder door gate mine bridge pillar water minedown long lava boxed cancel crawl $PRECISE"
 
 case "${1:-}" in
   setup) shift; setup "$@" ;;
   start) start ;;
+  restart) restart ;;
   stop) stop ;;
   mc) shift; mc "$@" ;;
+  precise) : > "$OUT/results.txt"; for t in $PRECISE; do t_$t; done ;;
   test) shift; : > "$OUT/results.txt"; for t in ${@:-$ALL}; do t_$t; done ;;
   *) sed -n 2,10p "$0"; exit 1 ;;
 esac

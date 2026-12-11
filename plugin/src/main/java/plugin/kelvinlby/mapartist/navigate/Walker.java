@@ -47,6 +47,11 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * ({@link BlockPlacer}) or clicked open, with the keys turned to walk the same way while the look is on the block.
  *
  * <p>One walk at a time: {@link #walkTo} replaces any walk under way (its future completes {@code CANCELLED}).
+ *
+ * <p>Block-precise: a walk completes {@code ARRIVED} only once the bot has come to rest with its feet in the goal block
+ * (the goal's column for a column goal). With {@link Options#hold} it then holds that block - sneaking on a ladder,
+ * kept at the top of its block in water, walked back if pushed out - until the next {@link #walkTo}, {@link #cancel} or
+ * {@link #release}; holding keeps this walker's input priority, so idle movers such as AntiAFK stay off meanwhile.
  */
 public final class Walker {
 	/**
@@ -78,15 +83,16 @@ public final class Walker {
 	 * @param avoid      blocks never walked into or onto (water and lava stand for all of their fluid)
 	 * @param noFall     drops are never harmful (a NoFall module is on)
 	 * @param stuckMillis how long the walk may be without any path before it fails
+	 * @param hold       once arrived, keep the bot in the goal block until the next walk, cancel or release
 	 */
 	public record Options(Mode mode, boolean mine, boolean place, boolean interact, boolean inventory, Set<Block> scaffold,
-						  Set<Block> avoid, boolean noFall, long stuckMillis) {
+						  Set<Block> avoid, boolean noFall, long stuckMillis, boolean hold) {
 		public static final Set<Block> DEFAULT_SCAFFOLD = Set.of(BlockRegistry.COBBLESTONE, BlockRegistry.STONE, BlockRegistry.DIRT,
 			BlockRegistry.NETHERRACK, BlockRegistry.COBBLED_DEEPSLATE, BlockRegistry.ANDESITE, BlockRegistry.DIORITE, BlockRegistry.GRANITE,
 			BlockRegistry.END_STONE, BlockRegistry.BLACKSTONE, BlockRegistry.BASALT, BlockRegistry.TUFF);
-		public static final Options DEFAULT = new Options(Mode.BALANCED, true, true, true, true, DEFAULT_SCAFFOLD, Set.of(), false, 15_000);
+		public static final Options DEFAULT = new Options(Mode.BALANCED, true, true, true, true, DEFAULT_SCAFFOLD, Set.of(), false, 15_000, true);
 		/** Walking only: nothing mined, placed or clicked. */
-		public static final Options WALK_ONLY = new Options(Mode.BALANCED, false, false, false, false, Set.of(), Set.of(), false, 15_000);
+		public static final Options WALK_ONLY = new Options(Mode.BALANCED, false, false, false, false, Set.of(), Set.of(), false, 15_000, true);
 	}
 
 	private Trip trip;
@@ -102,6 +108,8 @@ public final class Walker {
 	private boolean asked;
 	private int joinTicks;
 	private String status = "idle";
+	/** Arrived and holding the goal block (the trip's future is complete). */
+	private boolean holding;
 	/** The last ticks of the walk, one line each: what it did and why (for debugging). */
 	private final java.util.ArrayDeque<String> trace = new java.util.ArrayDeque<>();
 	private static final int TRACE_LINES = 200;
@@ -121,6 +129,7 @@ public final class Walker {
 
 	public synchronized CompletableFuture<Result> walkTo(WalkPlanner.Goal goal, Options options) {
 		finish(Outcome.CANCELLED, "replaced by a new walk");
+		holding = false;
 		trip = new Trip(goal, options, new CompletableFuture<>());
 		controller = new WalkController(forbidden());
 		controller.setGoal(goal, options.mode());
@@ -136,13 +145,24 @@ public final class Walker {
 		return trip.future();
 	}
 
-	/** Stops the walk under way, if any. */
+	/** Stops the walk under way, or lets go of the block held after one. */
 	public synchronized void cancel() {
 		finish(Outcome.CANCELLED, "cancelled");
 	}
 
+	/** Lets go of the block held after a walk (nothing when walking or idle). */
+	public synchronized void release() {
+		if (holding) finish(Outcome.CANCELLED, "released");
+	}
+
+	/** Whether a walk is under way (not counting holding the block after one). */
 	public synchronized boolean active() {
-		return trip != null;
+		return trip != null && !holding;
+	}
+
+	/** Whether the walker is holding the bot in the block it walked to. */
+	public synchronized boolean holding() {
+		return holding;
 	}
 
 	public synchronized WalkPlanner.Goal goal() {
@@ -185,6 +205,12 @@ public final class Walker {
 		Trip done = trip;
 		trip = null;
 		controller = null;
+		if (holding) {
+			// The walk's future completed on arrival; this only lets go of the block
+			holding = false;
+			status = message;
+			return;
+		}
 		status = outcome == Outcome.ARRIVED ? "arrived" : message;
 		LOG.info("Walker: {} ({})", outcome, message);
 		done.future().complete(new Result(outcome, message));
@@ -226,14 +252,25 @@ public final class Walker {
 		}
 		if (c.failed() != 0) failedMoves.add(c.failed());
 		if (c.signal() == WalkController.Signal.ARRIVED) {
-			stopMoving();
-			finish(Outcome.ARRIVED, "arrived at " + describe(trip.goal()));
+			if (!trip.options().hold()) {
+				stopMoving();
+				finish(Outcome.ARRIVED, "arrived at " + describe(trip.goal()));
+				return;
+			}
+			if (!holding) {
+				holding = true;
+				LOG.info("Walker: ARRIVED at {}, holding it", describe(trip.goal()));
+				trace("arrived, holding");
+				trip.future().complete(new Result(Outcome.ARRIVED, "arrived at " + describe(trip.goal())));
+			}
+			status = "holding " + describe(trip.goal());
+			apply(c, body);
 			return;
 		}
 		if (c.signal() == WalkController.Signal.REPLAN) request(c.replanFrom(), body, now);
 		status = c.status();
 
-		if (controller.hasPath()) lostSince = 0;
+		if (controller.hasPath() || holding) lostSince = 0; // Held: walked back for as long as it takes
 		else if (lostSince == 0) lostSince = System.currentTimeMillis();
 		else if (System.currentTimeMillis() - lostSince > trip.options().stuckMillis()) {
 			stopMoving();
