@@ -1,10 +1,42 @@
 package plugin.kelvinlby.mapartist.build.edit;
 
+import com.zenith.feature.player.Input;
+import com.zenith.mc.block.Block;
+import com.zenith.mc.block.BlockRegistry;
 import plugin.kelvinlby.mapartist.build.Activity;
 import plugin.kelvinlby.mapartist.build.BuildContext;
+import plugin.kelvinlby.mapartist.build.Cell;
+import plugin.kelvinlby.mapartist.build.io.Inventory;
+import plugin.kelvinlby.mapartist.build.io.WorldView;
 import plugin.kelvinlby.mapartist.build.plan.ColumnEdit;
+import plugin.kelvinlby.mapartist.build.plan.MapGeometry;
+import plugin.kelvinlby.mapartist.build.plan.Surface;
+import plugin.kelvinlby.mapartist.interact.BlockBreaker;
+import plugin.kelvinlby.mapartist.interact.BlockPlacer;
+import plugin.kelvinlby.mapartist.interact.Hotbar;
+import plugin.kelvinlby.mapartist.interact.Rotations;
+import plugin.kelvinlby.mapartist.interact.Tools;
+import plugin.kelvinlby.mapartist.navigate.Walker;
+import plugin.kelvinlby.mapartist.navigate.geom.AABB;
+import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
+import plugin.kelvinlby.mapartist.navigate.geom.Direction;
+import plugin.kelvinlby.mapartist.navigate.geom.Vec3;
+import plugin.kelvinlby.mapartist.navigate.walk.Mode;
+import plugin.kelvinlby.mapartist.navigate.walk.States;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Predicate;
+
+import static com.zenith.Globals.BOT;
+import static com.zenith.feature.player.World.getBlockStateId;
+import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
 
 /**
  * EDIT of one load (build-state-machine.md §5.3): for each column in order, mine from the top down, place supports
@@ -13,13 +45,501 @@ import java.util.List;
  * from the south as the north part gets done (Walker with mine/place on). Safe point between columns.
  * Counts placed/mined in {@code record.counters}. FAILED with missingItem when a needed block is not carried
  * (the machine goes back to the depot); "inventory full" when mining has no free slot (finish the column first).
+ *
+ * <p>Every step is re-derived from the world: the column is read ({@link WorldView#at}), the next block to mine or
+ * place is chosen, the bot walks to a standing cell south of it when the click is out of reach or blocked, clicks, and
+ * waits for the chunk cache to show the change (and keep it for a few ticks, so a rejected placement is seen). A step
+ * that keeps failing skips the column; AUDIT catches it.
  */
 public final class ColumnEditor implements Activity {
-	public ColumnEditor(BuildContext ctx, List<ColumnEdit> edits) { throw new UnsupportedOperationException("TODO edit"); }
+	/** Ops (blocks mined or placed) one column may take before it is skipped. */
+	private static final int MAX_OPS = 24;
+	/** Failed clicks, walks or confirmations per column before it is skipped. */
+	private static final int MAX_FAILS = 4;
+	/** Ticks a change must stay in the chunk cache to count as confirmed by the server. */
+	private static final int CONFIRM_TICKS = 6;
+	/** Ticks to wait for a placement to show before clicking again; clicks per placement attempt. */
+	private static final int PLACE_WAIT = 10, PLACE_CLICKS = 3;
+	/** Walks to standing cells one column may take. */
+	private static final int MAX_WALKS = 6;
+	/** Ticks a walk to a standing cell may take. */
+	private static final int WALK_TICKS = 600;
+	/** Reach kept in hand when choosing a standing cell (the walker rests within its block, not exactly in the middle). */
+	private static final double REACH_MARGIN = 0.35;
+
+	private enum Phase { PLAN, WALK, MINE, PLACE, CONFIRM, DONE, FAILED }
+
+	private record Op(boolean mine, BlockPos pos, String item) {}
+
+	private final BuildContext ctx;
+	private final Cell cell;
+	private final List<ColumnEdit> edits;
+	private final Set<Integer> pending = new HashSet<>();
+	private final Set<Integer> edited = new HashSet<>();
+	private final Walker.Options walkOptions;
+	private final int[] rotate = {0};
+	private Predicate<String> surplus;
+	private Map<String, Integer> demand;
+
+	private int index;
+	private Phase phase = Phase.PLAN;
+	private String failure, missing;
+	private boolean fullAfterColumn;
+
+	// The column being edited
+	private boolean touched;
+	private int ops, fails, walks;
+	private final Set<Long> badStands = new HashSet<>();
+
+	// The op under way
+	private Op op;
+	private int ticks, clicks;
+	private CompletableFuture<Walker.Result> walk;
+
+	public ColumnEditor(BuildContext ctx, List<ColumnEdit> edits) {
+		this.ctx = ctx;
+		this.cell = ctx.cell;
+		this.edits = new ArrayList<>(edits);
+		for (ColumnEdit e : edits) pending.add(e.key());
+		Set<Block> scaffold = new LinkedHashSet<>();
+		scaffold.add(BlockRegistry.DIRT);
+		Block filler = Hands.block(ctx.task.filler);
+		if (filler != null) scaffold.add(filler);
+		this.walkOptions = new Walker.Options(Mode.BALANCED, true, true, false, false, Set.copyOf(scaffold), Set.of(), false, 10_000, true);
+		this.surplus = this::defaultSurplus;
+	}
+
+	/**
+	 * Replaces the test for "this color has a surplus and may be buried as a support" (§5.3). The default: carried stock
+	 * above the planner's remaining demand (this trip and later) plus one stack. The machine may pass one that counts
+	 * chest stock too.
+	 */
+	public ColumnEditor surplus(Predicate<String> test) {
+		this.surplus = test;
+		return this;
+	}
 
 	/** Columns not finished yet (for resuming after an interrupt: a new editor gets these). */
-	public List<ColumnEdit> remaining() { throw new UnsupportedOperationException("TODO edit"); }
+	public List<ColumnEdit> remaining() {
+		return List.copyOf(edits.subList(Math.min(index, edits.size()), edits.size()));
+	}
 
-	@Override public Status tick() { throw new UnsupportedOperationException("TODO edit"); }
-	@Override public void abort() { throw new UnsupportedOperationException("TODO edit"); }
+	@Override
+	public Status tick() {
+		if (phase == Phase.DONE) return Status.DONE;
+		if (phase == Phase.FAILED) return Status.FAILED;
+		try {
+			if (Hands.deselectMap(this)) return Status.RUNNING;
+			step();
+		} catch (Exception e) {
+			LOG.error("ColumnEditor: tick failed", e);
+			fail("error: " + e, null);
+		}
+		return phase == Phase.DONE ? Status.DONE : phase == Phase.FAILED ? Status.FAILED : Status.RUNNING;
+	}
+
+	@Override
+	public String failure() {
+		return failure;
+	}
+
+	@Override
+	public String missingItem() {
+		return missing;
+	}
+
+	@Override
+	public void abort() {
+		if (walk != null && !walk.isDone()) ctx.walker.cancel();
+		walk = null;
+		if (phase != Phase.DONE && phase != Phase.FAILED) {
+			phase = Phase.FAILED;
+			failure = "aborted";
+		}
+	}
+
+	@Override
+	public boolean atSafePoint() {
+		return phase == Phase.DONE || phase == Phase.FAILED || phase == Phase.PLAN && !touched;
+	}
+
+	// Steps
+
+	private void step() {
+		switch (phase) {
+			case PLAN -> plan();
+			case WALK -> walking();
+			case MINE -> mining();
+			case PLACE -> placing();
+			case CONFIRM -> confirming();
+			default -> {
+			}
+		}
+	}
+
+	private void plan() {
+		if (index >= edits.size()) {
+			phase = Phase.DONE;
+			return;
+		}
+		ColumnEdit e = edits.get(index);
+		int px = MapGeometry.px(e.key()), py = MapGeometry.py(e.key());
+		Surface s = ctx.world.at(px, py);
+		if (s == null) {
+			// Not loaded: walk toward it
+			if (!walkToward(px, py, null)) nextColumn("not loaded");
+			return;
+		}
+		Op next = nextOp(e, px, py, s);
+		if (phase == Phase.FAILED) return;
+		if (next == null) {
+			nextColumn(null);
+			return;
+		}
+		if (++ops > MAX_OPS) {
+			nextColumn("too many steps");
+			return;
+		}
+		if (next.mine()) {
+			int state = getBlockStateId(next.pos().getX(), next.pos().getY(), next.pos().getZ());
+			if (States.destroySpeed(state) < 0) {
+				nextColumn("unbreakable block at " + next.pos().toShortString());
+				return;
+			}
+			String drop = Hands.drop(WorldView.block(next.pos()));
+			if (!Hands.fits(drop)) {
+				if (!touched) {
+					fail("inventory full", null);
+					return;
+				}
+				// Mid-column: the drop stays on the ground for COLLECT; stop after this column
+				fullAfterColumn = true;
+			}
+		}
+		op = next;
+		if (reachable(op, eyes(), BOT.getX(), BOT.getY(), BOT.getZ())) {
+			start(op.mine() ? Phase.MINE : Phase.PLACE);
+			return;
+		}
+		ops--; // Walking is not a step of the column
+		if (!walkToward(px, py, op)) nextColumn("no standing cell in reach");
+	}
+
+	/**
+	 * The next block to mine or place in the column, or null when it matches. Sets FAILED (missing item) when the block
+	 * to place is not carried.
+	 */
+	private Op nextOp(ColumnEdit e, int px, int py, Surface s) {
+		int h = e.dead() ? 1 : e.want().level();
+		boolean any = e.dead() || e.want().any();
+		if (e.dead()) {
+			if (s.level() <= 1) return null;
+			return new Op(true, cell.surface(px, py, s.level()), null);
+		}
+		if (s.level() > h) return new Op(true, cell.surface(px, py, s.level()), null);
+		if (s.level() == h) {
+			if (any || s.color() == e.want().color()) return null;
+			return new Op(true, cell.surface(px, py, h), null);
+		}
+		BlockPos target = cell.surface(px, py, s.level() + 1);
+		if (!BlockPlacer.free(target)) return new Op(true, target, null); // A NONE block (glass, a torch...) in the way
+		String item;
+		if (s.level() + 1 == h && !any) {
+			item = ctx.task.palette.get(e.want().color());
+			if (item == null) {
+				fail("no palette item for color " + e.want().color(), null);
+				return null;
+			}
+			Integer color = WorldView.mapColor(item);
+			if (color == null || color == 0) {
+				fail("palette item " + item + " has no map color", null);
+				return null;
+			}
+			if (Inventory.count(item) <= 0) {
+				fail("missing " + item, item);
+				return null;
+			}
+		} else {
+			item = support();
+			if (item == null) {
+				fail("no support block carried", ctx.task.filler);
+				return null;
+			}
+		}
+		return new Op(false, target, item);
+	}
+
+	/** The support block to use (§5.3): dirt, then the filler, then a color with a surplus; null when none is carried. */
+	private String support() {
+		List<String> order = new ArrayList<>();
+		order.add("minecraft:dirt");
+		if (ctx.task.filler != null) order.add(Hands.id(ctx.task.filler));
+		for (String item : order) if (placeable(item) && Inventory.count(item) > 0) return item;
+		for (String item : new LinkedHashSet<>(ctx.task.palette.values())) {
+			String id = Hands.id(item);
+			if (order.contains(id) || !placeable(id) || Inventory.count(id) <= 0) continue;
+			if (surplus.test(id)) return id;
+		}
+		return null;
+	}
+
+	private final Map<String, Boolean> placeable = new HashMap<>();
+
+	/** A block item with a map color other than NONE. */
+	private boolean placeable(String item) {
+		return placeable.computeIfAbsent(item, i -> {
+			Integer c = WorldView.mapColor(i);
+			return c != null && c != 0;
+		});
+	}
+
+	private boolean defaultSurplus(String item) {
+		if (demand == null) {
+			demand = Map.of();
+			if (ctx.planner != null) {
+				try {
+					int from = Math.max(0, ctx.record.tripIndex);
+					demand = ctx.planner.demand(from, Math.max(1, ctx.planner.trips().size() - from));
+				} catch (RuntimeException e) {
+					LOG.warn("ColumnEditor: no demand from the planner ({}), no color is used as support", e.toString());
+					return false;
+				}
+			}
+			if (demand.isEmpty() && ctx.planner == null) return false;
+		}
+		return Inventory.count(item) > Hands.get(demand, item) + 64;
+	}
+
+	// Reach and standing cells
+
+	private static Vec3 eyes() {
+		return Rotations.eyes();
+	}
+
+	/** The point a click aims at: the block's middle to mine, the middle of the support's UP face to place. */
+	private static Vec3 hit(Op op) {
+		return op.mine() ? BlockBreaker.point(op.pos()) : Vec3.atCenterOf(op.pos()).add(0, -0.5, 0);
+	}
+
+	/** Whether the op can be clicked from these eyes with the feet at (fx, fy, fz). */
+	private boolean reachable(Op op, Vec3 eyes, double fx, double fy, double fz) {
+		BlockPos pos = op.pos();
+		// Never inside or on the column being edited
+		if ((int) Math.floor(fx) == pos.getX() && (int) Math.floor(fz) == pos.getZ()) return false;
+		Vec3 hit = hit(op);
+		if (eyes.distanceTo(hit) > Rotations.reach() - 0.05) return false;
+		if (op.mine()) return Hands.clear(eyes, hit, pos);
+		// The UP face is clicked from above only
+		if (hit.y() > eyes.y() - 0.1) return false;
+		AABB body = new AABB(fx - 0.3, fy, fz - 0.3, fx + 0.3, fy + 1.8, fz + 0.3);
+		if (body.intersects(new AABB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1))) return false;
+		return Hands.clear(eyes, hit, pos, pos.below());
+	}
+
+	/**
+	 * Starts a walk to the best standing cell for the op (or, with no op, a cell south of the column). Returns false when
+	 * there is none left to try.
+	 */
+	private boolean walkToward(int px, int py, Op op) {
+		if (fails >= MAX_FAILS || walks >= MAX_WALKS) return false;
+		int tx = cell.blockX(px), tz = cell.blockZ(py);
+		int top = cell.surfaceY(5), bottom = cell.surfaceY(-1);
+		double best = Double.MAX_VALUE;
+		int bx = 0, bz = 0;
+		boolean found = false;
+		for (int dz = -3; dz <= 3; dz++) {
+			for (int dx = -3; dx <= 3; dx++) {
+				if (dx == 0 && dz == 0) continue;
+				int x = tx + dx, z = tz + dz;
+				long key = BlockPos.asLong(x, 0, z);
+				if (badStands.contains(key)) continue;
+				int feet = Hands.feetY(x, z, top, bottom, cell.groundY() + 1);
+				double fx = x + 0.5, fz = z + 0.5;
+				Vec3 eyes = new Vec3(fx, feet + Hands.EYES, fz);
+				if (op != null) {
+					if (!reachable(op, eyes, fx, feet, fz)) continue;
+					if (eyes.distanceTo(hit(op)) > Rotations.reach() - REACH_MARGIN) continue;
+				} else if (dz < 1 || Math.abs(dx) > 1) continue;
+				double score = penalty(x, z, dz) * 4 + Math.hypot(fx - BOT.getX(), fz - BOT.getZ()) * 0.5;
+				if (score < best) {
+					best = score;
+					bx = x;
+					bz = z;
+					found = true;
+				}
+			}
+		}
+		if (!found) return false;
+		badStands.add(BlockPos.asLong(bx, 0, bz)); // Tried once: a failed or useless walk there is not repeated
+		walks++;
+		walk = ctx.walker.walkTo(bx, null, bz, walkOptions);
+		ticks = 0;
+		phase = Phase.WALK;
+		return true;
+	}
+
+	/**
+	 * Standing preference: south of the column (where nothing is built yet), then beside it, then north; off the lane;
+	 * off columns of this load (above all off columns already edited, which the bot must not step on).
+	 */
+	private int penalty(int x, int z, int dz) {
+		int p = dz > 0 ? 0 : dz == 0 ? 3 : 8;
+		if (x == cell.centerX()) p += 2;
+		if (cell.sampled(x, z)) {
+			int key = MapGeometry.key(cell.pixelX(x), cell.pixelY(z));
+			if (edited.contains(key)) p += 6;
+			else if (pending.contains(key)) p += 1;
+		}
+		return p;
+	}
+
+	private void walking() {
+		ticks++;
+		if (walk == null) {
+			phase = Phase.PLAN;
+			return;
+		}
+		if (!walk.isDone()) {
+			if (ticks > WALK_TICKS) {
+				ctx.walker.cancel();
+				walk = null;
+				fails++;
+				phase = Phase.PLAN;
+			}
+			return;
+		}
+		Walker.Result r = walk.getNow(null);
+		walk = null;
+		if (r == null || r.outcome() != Walker.Outcome.ARRIVED) {
+			fails++;
+			LOG.info("ColumnEditor: walk failed ({})", r == null ? "?" : r.message());
+		}
+		phase = Phase.PLAN;
+	}
+
+	private void start(Phase p) {
+		phase = p;
+		ticks = 0;
+		clicks = 0;
+		touched = true;
+	}
+
+	// Mining and placing
+
+	private void mining() {
+		BlockPos pos = op.pos();
+		ticks++;
+		if (BlockBreaker.broken(pos)) {
+			phase = Phase.CONFIRM;
+			ticks = 0;
+			return;
+		}
+		int state = getBlockStateId(pos.getX(), pos.getY(), pos.getZ());
+		Block block = States.block(state);
+		int slot = Tools.bestHotbarSlot(block);
+		int need = slot < 0 ? -1 : Tools.breakTicks(block, Hotbar.stack(slot));
+		if (need < 0) {
+			nextColumn("cannot mine " + block.name());
+			return;
+		}
+		if (ticks > need * 3 + 40) {
+			opFailed("mining timed out at " + pos.toShortString());
+			return;
+		}
+		if (!reachable(op, eyes(), BOT.getX(), BOT.getY(), BOT.getZ())) {
+			phase = Phase.PLAN;
+			return;
+		}
+		if (slot == Hotbar.HOTBAR_START + Hands.MAP_HOTBAR) slot = -1;
+		if (slot >= 0 && !Hotbar.hold(this, slot, Hands.INVENTORY_PRIORITY)) return;
+		Hands.submit(this, BlockBreaker.click(Input.builder(), pos), BlockBreaker.aim(pos));
+	}
+
+	private void placing() {
+		BlockPos target = op.pos();
+		ticks++;
+		if (BlockPlacer.placed(target)) {
+			phase = Phase.CONFIRM;
+			ticks = 0;
+			return;
+		}
+		if (clicks > 0 && ticks < PLACE_WAIT) return; // Waiting for the server
+		if (clicks >= PLACE_CLICKS) {
+			opFailed("placement refused at " + target.toShortString());
+			return;
+		}
+		if (ticks > PLACE_WAIT * (PLACE_CLICKS + 4)) {
+			opFailed("could not hold " + op.item());
+			return;
+		}
+		int held = Hands.holdItem(this, op.item(), ctx.settings.tools, rotate);
+		if (held < 0) {
+			fail("missing " + op.item(), op.item());
+			return;
+		}
+		if (held == 0) return;
+		if (!reachable(op, eyes(), BOT.getX(), BOT.getY(), BOT.getZ())) {
+			phase = Phase.PLAN;
+			return;
+		}
+		BlockPlacer.Placement p = BlockPlacer.against(target, Direction.DOWN, null);
+		Hands.submit(this, BlockPlacer.click(Input.builder(), p), p.rotation());
+		clicks++;
+		ticks = 0;
+	}
+
+	private void confirming() {
+		ticks++;
+		boolean ok = op.mine() ? BlockBreaker.broken(op.pos()) : BlockPlacer.placed(op.pos());
+		if (!ok) {
+			opFailed((op.mine() ? "break" : "placement") + " reverted at " + op.pos().toShortString());
+			return;
+		}
+		if (ticks < CONFIRM_TICKS) return;
+		if (op.mine()) ctx.record.counters.mined++;
+		else ctx.record.counters.placed++;
+		op = null;
+		phase = Phase.PLAN;
+	}
+
+	private void opFailed(String why) {
+		LOG.info("ColumnEditor: {}", why);
+		op = null;
+		if (++fails >= MAX_FAILS) {
+			nextColumn(why);
+			return;
+		}
+		phase = Phase.PLAN;
+	}
+
+	/** Ends the current column (done, or skipped with a reason) and moves to the next. */
+	private void nextColumn(String skipped) {
+		if (index < edits.size()) {
+			ColumnEdit e = edits.get(index);
+			if (skipped != null) LOG.info("ColumnEditor: skipping column {},{} ({})", MapGeometry.px(e.key()), MapGeometry.py(e.key()), skipped);
+			pending.remove(e.key());
+			edited.add(e.key());
+		}
+		index++;
+		touched = false;
+		ops = 0;
+		fails = 0;
+		walks = 0;
+		badStands.clear();
+		op = null;
+		phase = Phase.PLAN;
+		if (fullAfterColumn) {
+			fullAfterColumn = false;
+			fail("inventory full", null);
+		}
+	}
+
+	private void fail(String why, String item) {
+		if (walk != null && !walk.isDone()) ctx.walker.cancel();
+		walk = null;
+		failure = why;
+		missing = item;
+		phase = Phase.FAILED;
+		LOG.info("ColumnEditor: failed: {}", why);
+	}
 }
