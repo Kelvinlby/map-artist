@@ -32,7 +32,7 @@ Contents:
 | `foodChest` | unlimited food | |
 | `productChest` | where the locked map goes | |
 | `cartographyTable` | position of a cartography table. **Not in the original list, but locking needs one** (vanilla has no other way to lock a map). If absent: take a `cartography_table` item from a restock chest, place it beside the product chest, use it, mine it back. | |
-| `xpBath` | the pressure plate the bot stands on to be thrown XP | |
+| `xpBath` | the block the bot stands in (feet) to be mended. The bath's **lever** is in that block or the block above it. While the lever is on, XP bottles are thrown and are guaranteed to break on the bot; turning it off stops them | a lever is at `xpBath` or `xpBath + (0,1,0)` (checked when the bot first arrives, since the chunk may not be loaded at `VALIDATE`) |
 | `settings` | thresholds and policies, defaults in §6 and §8 | |
 
 Derived and fixed for the whole task:
@@ -287,7 +287,9 @@ Safe points:
 | **Tool low, no mending** | same test | `DUE_AT_DEPOT` | §6.4 swap at `dumpChest` |
 | **Tool critical** | `durability ≤ toolReserve` during `EDIT` | `DUE_NOW` | stop mining. Mending: xp bath. Otherwise: swap. Then return to the same column |
 | **Tool missing** | not in hotbar 0 (broke, dropped) | `DUE_NOW` | fetch one from `dumpChest` |
-| **XP bath gives nothing** | no durability gain for 5 s on the plate | — | if a non-mending or spare tool is in `dumpChest`, swap; otherwise `PAUSED(xp bath empty)` |
+| **XP bath gives nothing** | lever on, no durability gain for 5 s | — | turn the lever off. If a non-mending or spare tool is in `dumpChest`, swap; otherwise `PAUSED(xp bath empty)` |
+| **XP bath lever missing** | no lever at `xpBath` or the block above | — | warn; treat like an empty bath |
+| **Lever left on** | the lever at `xpBath` is `powered=true` while the bot is not mending (after an abort, a disconnect or a restart) | `DUE_NOW` when the bot is within reach, else `DUE_AT_DEPOT` | walk there and turn it off. Bottles thrown at an empty spot are wasted |
 | **Need blocks** | the load's withdrawal (§5.2) | normal flow | `RESTOCK` |
 | **Restock chest empty** for a type | ContainerService | — | if the shortage only affects later loads, continue and warn. If this load needs it: first try recycling (mine dead columns of that type, if any exist and `recycle ≠ NONE`). Otherwise `PAUSED(supply: <item>)`, report, recheck every 30 s |
 | **Inventory full** | no free slot while mining, or the predicted peak `> 33` | `DUE_NOW` | finish the column, then go to the depot: deposit by type into the restock chests |
@@ -319,9 +321,11 @@ Safe points:
 ### 6.4 Tool policy
 
 * **Mending tool:** each XP point repairs 2 durability (`mending.json`, `repair_with_xp × 2`). Mending picks a random damaged equipped mending item. Keep armor unenchanted or undamaged so the XP goes to the tool.
-  1. Walk to `xpBath`.
-  2. Select the tool (hotbar 0) and stand on the plate.
-  3. Stay until the tool is at full durability, or until 5 s pass with no gain.
+  1. Walk to `xpBath` (feet in that block). Find the lever: the block at `xpBath`, else the one above it. If neither is a lever, see §6.2.
+  2. Select the tool (hotbar 0). The XP goes to damaged equipped mending items, and the main hand counts.
+  3. If the lever's state is `powered=false`, right-click it (`BlockPlacer.use`) and wait until the chunk cache shows `powered=true`. If it already reads `powered=true`, leave it: a second click would turn it off.
+  4. Stay until the tool is at full durability, or until 5 s pass with no gain.
+  5. **Turn the lever off** (right-click until `powered=false`) before leaving. This also applies when mending is cut short: any `EMERGENCY` that makes the bot leave the bath first turns the lever off if it is in reach, and otherwise records `leverOn` in `task.json` so the "lever left on" need (§6.2) turns it off later.
   Always mend to full: the trip to the bath costs more than the bath.
 * **Non-mending tool:** at `dumpChest`, put the worn tool back and take the one with the most durability. With `settings.spareTool = true` the bot carries one spare (1 slot fewer for blocks). It then swaps on the spot, and refetches at the next depot stop that passes `dumpChest`.
 * **The trigger looks ahead** (§6.2), so a tool never runs out mid-load in normal operation.
@@ -342,7 +346,7 @@ The lane, about 20 blocks south of the map's south edge. It is outside the sampl
 
 `RESUME` after a restart, a disconnect or `PAUSED`:
 1. Wait for online, in the overworld, alive.
-2. Check the invariants. Inventory: is the map in it? If not: death, map lost. Is the layout right? If not: go to the right station. Totem in the offhand?
+2. If `task.json` says `leverOn`, add the "lever left on" need (§6.2). Check the invariants. Inventory: is the map in it? If not: death, map lost. Is the layout right? If not: go to the right station. Totem in the offhand?
 3. Recompute the plan from the blueprint (deterministic).
 4. If the state was in `BUILD`: restart the **current trip** at its current load with `AUDIT` of every load already done in the trip. The world is the truth; the stored progress only says where to look. Holds already done in the trip are redone: holding again is safe and cheap.
 5. Earlier phases are idempotent and restart from their beginning (`PREPARE` steps check before acting: chest already emptied, tool already equipped, map already created, `mapId` stored).
