@@ -21,7 +21,9 @@ doc/        research notes on Minecraft map mechanics (MC 26.3) and designs (bui
 3. **No ZenithProxy commands and no UI in the plugin.** Do not register `Command`s and do not serve pages. The plugin is controlled only through its agent API, which binds to localhost by default.
 4. **The plugin's config lives in one file, read and written atomically.** It is loaded at launch, saved at shutdown, and saved immediately on every change made over the API.
 5. **Plugin and website are decoupled.** They never share code, build files or dependencies. They share only the agent API, specified in `protocol/agent-api.md`. A protocol change updates the spec, `AgentApiServer.java`, `website/src/shared/agent-protocol.ts`, the website's agent client and `website/scripts/mock-agent.ts` in the same commit.
-6. **Only the website knows about more than one agent.** An agent knows only itself: it reports its state and runs the one task it is given. All planning, scheduling and cross-agent decisions live in the website.
+6. **Only the website knows about more than one agent.** An agent knows only itself: it reports its state and runs the one task it is given. Planning happens at two levels, and the levels must not mix:
+   - **The website plans the work queue.** It splits projects into tasks, estimates each task's cost, and decides which agent gets which task and when, so that the whole queue finishes as early as possible. All cross-agent decisions live here.
+   - **The plugin plans its own task.** It decides how to execute the one task it was given: trips, loads, edits, holds, eating, tool upkeep (`doc/build-paradigm.md`, `doc/build-state-machine.md`). It never sees other agents or other tasks.
 
 ## Agent API (summary; details in protocol/agent-api.md)
 
@@ -101,10 +103,12 @@ scripts/mock-agent.ts   fake agent implementing the protocol, for development wi
 
 ## Scheduling (planned, website)
 
-Goal: share a map-art build across all online agents in parallel.
+Goal: share a map-art build across all online agents in parallel and finish the whole queue as early as possible (minimise the makespan, not the time of any single task).
 
 - A project is an image converted into a block plan (colors from `doc/map-colors.md`), cut into **tasks** that never overlap in space: one 128x128 map area per task by default, split further into strips for large or busy builds. Each task lists the blocks it needs.
-- Assignment is greedy and re-evaluated whenever an agent becomes idle, joins, leaves or a task finishes. Score each (agent, task) pair by travel distance from the agent's position, materials already in its inventory, and the task's dependencies (e.g. support layers first). Two agents are never given tasks within interaction range of each other.
+- Each task gets a **cost estimate** before it is assigned. Tasks differ hugely in cost: a plain-color padding map needs a few trips, a dithered image map many trips and depot loads. The estimate comes from the same model the plugin plans with (trips, depot loads, blocks to place and mine, walking), and is corrected from the agents' reported progress rates.
+- **Balance the load.** Hand out heavy tasks first, to the agents that will be free earliest (longest-processing-time first), and fill the gaps with light tasks. Never let one agent end up with all the heavy maps while others finish the easy ones and sit idle.
+- Assignment is re-evaluated whenever an agent becomes idle, joins, leaves or a task finishes. Score each (agent, task) pair by its effect on the predicted finish time of the queue: the task's cost, travel distance from the agent's position, materials already in its inventory, and dependencies. Two agents are never given tasks within interaction range of each other. A running map build also reserves the strip just north of its map and a walking lane through the map to its south (`doc/build-state-machine.md` §10), so the maps directly north and south of it are not built at the same time.
 - Tasks are **leases**: an agent holds a task while it keeps reporting progress. If an agent disconnects, dies or goes silent past the lease timeout, the task returns to the queue and resumes from the last verified progress; the next agent re-checks placed blocks rather than trusting the old report.
 - Material supply is its own kind of task (fetch from a storage location), scheduled like build tasks so builders do not idle waiting for blocks.
 - Projects, tasks, assignments and progress are stored in the website's SQLite database, so a website restart resumes work. Agents keep running their current task while the website is away.

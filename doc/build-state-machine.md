@@ -137,7 +137,7 @@ stateDiagram-v2
 | `PREPARE.DUMP_INVENTORY` | walks to `dumpChest` and deposits everything not part of the layout (§3). Records what it deposited (for `RESTORE`) | dump chest full → `FAILED` |
 | `PREPARE.EQUIP` | from `dumpChest`: pickaxe (and listed tools) with the most durability, a totem into the offhand. From `foodChest`: one stack of food | none available → `FAILED` |
 | `PREPARE.FETCH_MAP` | one `minecraft:map` from its restock chest into hotbar 8 | out → `PAUSED(supply: map)` |
-| `PREPARE.PLAN` | runs BuildPlanner (§5.1), or reloads a saved plan on resume | |
+| `PREPARE.PLAN` | runs BuildPlanner (§5.1). This is the agent-level plan of its own task (CLAUDE.md rule 6); the website only decides which task this agent gets | |
 | `PREPARE.CREATE_MAP` | walks to the lane's first standing block (inside the cell), selects hotbar 8 and uses the empty map, then deselects at once. Records the new `map_id` from the item's `map_id` component and waits for its first `ClientboundMapItemDataPacket` | not overworld or not inside the cell → abort (the map would bind elsewhere) |
 | `BUILD` | the trip loop (§5) | |
 | `FINAL_VERIFY` | all 16384 bytes in MapView equal the blueprint | mismatches → recorded as defects (§5.7); continue or `FAILED` per `settings.onDefect` |
@@ -399,8 +399,7 @@ To be added to `protocol/agent-api.md` together with the task routes (CLAUDE.md 
 
 ## 11. Open decisions
 
-1. **Where the planner runs.** CLAUDE.md rule 6 puts "all planning" in the website. The trip plan is single-map execution logic, deterministic from the blueprint, and needed again on every resume. This design runs it in the agent (`PREPARE.PLAN`). The alternative: the website runs it and sends the plan in the task, and the agent only splits loads.
-2. **2b2t specifics not yet tested:**
+1. **2b2t specifics not yet tested:**
    * whether its server loads chunks for map updates 108–128 blocks from the holder, as vanilla does (map-updates.md §5);
    * whether its anticheat allows the placement and break rate the edit policy assumes.
    
