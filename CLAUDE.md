@@ -11,7 +11,7 @@ Two separate programs plus the contract between them. Each folder builds on its 
 plugin/     the agent: ZenithProxy plugin, Java 25 + Gradle. Package plugin.kelvinlby.mapartist, plugin id map-artist
 website/    the coordinator: web app, TypeScript + Node 24 + npm
 protocol/   agent-api.md: the HTTP API between them (source of truth)
-doc/        research notes on Minecraft map mechanics (MC 26.3)
+doc/        research notes on Minecraft map mechanics (MC 26.3) and designs (build paradigm, agent build state machine)
 ```
 
 ## Rules
