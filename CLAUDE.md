@@ -40,7 +40,19 @@ src/main/java/plugin/kelvinlby/mapartist/
   module/MapArtistModule   ZenithProxy Module; enabled state comes from config.settings.enabled
   api/AgentApiServer       the agent API (JDK com.sun.net.httpserver, no shaded deps)
   mixin/                   mixins into ZenithProxy classes (matched by @Plugin mixins pattern)
+  navigate/Walker          walking navigator service (MapArtistPlugin.WALKER): walkTo(goal, options) -> future
+  navigate/walk/           Singularity's walker, ported: WalkPlanner (A*), WalkController (per-tick keys),
+                           WalkPhysics (vanilla movement model), WalkCells, WalkEngine (planner thread),
+                           States (block knowledge by ZenithProxy state id), WalkWorld (live chunk cache view)
+  navigate/geom/           MC-style BlockPos / Vec3 / AABB / Direction / Mth used by the walker
+  interact/                reusable block utils: BlockBreaker, BlockPlacer, Tools (break speed), Hotbar, Rotations
 ```
+
+### Walker
+
+- Ported from Singularity's `executor.navigate` walk stack (`~/Code/Java/singularity`). Keep the walk code close to the original so fixes there can be carried over.
+- One walk at a time; inputs go through `INPUTS` at `Walker.INPUT_PRIORITY`, item switches through `INVENTORY`. While a block is mined/placed/clicked the look is on the block and the planned keys are re-picked to push the same way.
+- Not ported: flight, highway travel, paired mining (PacketMine), entity avoidance (planner still supports `Avoid`), airplace, air-supply tracking (assumed full), incident logs.
 
 ### Config
 

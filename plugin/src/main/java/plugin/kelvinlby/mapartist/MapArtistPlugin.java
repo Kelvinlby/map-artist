@@ -4,6 +4,7 @@ import com.zenith.plugin.api.Plugin;
 import com.zenith.plugin.api.PluginAPI;
 import com.zenith.plugin.api.ZenithProxyPlugin;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
+import plugin.kelvinlby.mapartist.navigate.Walker;
 import plugin.kelvinlby.mapartist.config.ConfigStore;
 import plugin.kelvinlby.mapartist.module.MapArtistModule;
 import plugin.kelvinlby.mapartist.api.AgentApiServer;
@@ -26,6 +27,8 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
     public static ComponentLogger LOG;
     public static ConfigStore CONFIG;
     public static AgentApiServer API;
+    /** The walking navigator: walks the bot to a block, mining, bridging and opening doors on the way. */
+    public static Walker WALKER;
 
     @Override
     public void onLoad(PluginAPI pluginAPI) {
@@ -41,6 +44,7 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
         }
 
         pluginAPI.registerModule(new MapArtistModule());
+        WALKER = new Walker();
 
         API = new AgentApiServer(CONFIG);
         try {
@@ -57,6 +61,7 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
 
     private static void shutdown() {
         API.stop();
+        WALKER.shutdown();
         if (!CONFIG.isSynced()) return; // load failed and nothing was edited: keep the user's file as is
         try {
             CONFIG.save();
