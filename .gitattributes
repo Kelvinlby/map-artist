@@ -14,3 +14,7 @@
 Jenkinsfile text=auto eol=lf
 gradlew test=auto eol=lf
 *.py text=auto eol=lf
+*.ts text=auto eol=lf
+*.tsx text=auto eol=lf
+*.css text=auto eol=lf
+*.kts text=auto eol=lf

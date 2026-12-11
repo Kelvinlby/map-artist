@@ -1,4 +1,4 @@
-name: Plugin Build
+name: Build
 
 on:
   pull_request:
@@ -7,8 +7,11 @@ on:
       - "*"
 
 jobs:
-  build:
+  plugin:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugin
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -36,6 +39,29 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: plugin
-          path: build/libs/*.jar
+          path: plugin/build/libs/*.jar
           archive: false
           if-no-files-found: error
+
+  website:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build

@@ -1,0 +1,27 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  --muted: #888;
+  --ok: #2e9d58;
+  --warn: #c98a12;
+  --bad: #d0453a;
+}
+body { margin: 0; }
+main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+header { display: flex; align-items: baseline; gap: 16px; }
+h1 { margin: 0; }
+h2 { font-size: 1.1rem; margin-top: 32px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid #8884; vertical-align: top; }
+.muted { color: var(--muted); }
+.small { font-size: 0.8rem; }
+.error { color: var(--bad); }
+.badge { padding: 2px 8px; border-radius: 999px; font-size: 0.8rem; color: white; background: var(--muted); }
+.badge.online { background: var(--ok); }
+.badge.connecting { background: var(--warn); }
+.badge.offline, .badge.unauthorized, .badge.incompatible { background: var(--bad); }
+form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; }
+input { padding: 6px 8px; min-width: 220px; }
+button { padding: 6px 12px; cursor: pointer; }
+button.danger { color: var(--bad); }

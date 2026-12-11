@@ -1,0 +1,22 @@
+{
+  // One config for server, browser and scripts. tsc only type-checks: tsx runs the server
+  // and scripts, Vite bundles src/web. Relative imports keep their .ts/.tsx extension and
+  // only erasable TypeScript syntax is used, so the code also runs under Node's own type stripping.
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": ["node"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true
+  },
+  "include": ["src", "scripts", "vite.config.ts"]
+}

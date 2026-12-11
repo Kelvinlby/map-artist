@@ -12,6 +12,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
@@ -23,10 +26,12 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * are fsynced, then atomically moved over the real file, so readers never see a partial file.
  * <p>
  * The file is loaded at launch, saved at shutdown, and saved immediately after every change
- * made through {@link #update} or {@link #replace} (i.e. every web UI edit).
+ * made through {@link #update} or {@link #replaceSettings} (i.e. every edit made over the agent API).
  */
 public final class ConfigStore {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+    /** Single-line JSON for the API (SSE data lines must not contain newlines). */
+    private static final Gson COMPACT = new GsonBuilder().disableHtmlEscaping().create();
 
     private final Path file;
     private volatile MapArtistConfig config = new MapArtistConfig();
@@ -45,7 +50,7 @@ public final class ConfigStore {
         return file;
     }
 
-    /** Current config. Treat as read-only: change it through {@link #update} or {@link #replace}. */
+    /** Current config. Treat as read-only: change it through {@link #update} or {@link #replaceSettings}. */
     public MapArtistConfig get() {
         return config;
     }
@@ -54,11 +59,13 @@ public final class ConfigStore {
     public synchronized void load() throws IOException {
         if (Files.notExists(file)) {
             config = new MapArtistConfig();
+            fillGenerated(config);
             save();
             LOG.info("Created default config at {}", file);
             return;
         }
         config = parse(Files.readString(file, StandardCharsets.UTF_8));
+        fillGenerated(config);
         // rewrite so newly added fields appear in the file
         save();
     }
@@ -69,10 +76,16 @@ public final class ConfigStore {
         save();
     }
 
-    /** Replaces the whole config from JSON and saves it. Throws {@link JsonParseException} on bad input. */
-    public synchronized void replace(String json) throws IOException {
-        config = parse(json);
+    /** Replaces {@link MapArtistConfig#settings} from JSON and saves. Local fields (api, agentId) are never touched. Throws {@link JsonParseException} on bad input. */
+    public synchronized void replaceSettings(String json) throws IOException {
+        MapArtistConfig.Settings parsed = GSON.fromJson(json, MapArtistConfig.Settings.class);
+        if (parsed == null) throw new JsonParseException("Settings are empty");
+        config.settings = parsed;
         save();
+    }
+
+    public String settingsJson() {
+        return COMPACT.toJson(config.settings);
     }
 
     public String toJson() {
@@ -101,6 +114,17 @@ public final class ConfigStore {
     private static MapArtistConfig parse(String json) {
         MapArtistConfig parsed = GSON.fromJson(json, MapArtistConfig.class);
         if (parsed == null) throw new JsonParseException("Config is empty");
+        if (parsed.settings == null) parsed.settings = new MapArtistConfig.Settings();
         return parsed;
+    }
+
+    /** Generates the agent id and API token the first time they are missing. */
+    private static void fillGenerated(MapArtistConfig c) {
+        if (c.agentId == null || c.agentId.isBlank()) c.agentId = UUID.randomUUID().toString();
+        if (c.api.token == null || c.api.token.isBlank()) {
+            byte[] bytes = new byte[32];
+            new SecureRandom().nextBytes(bytes);
+            c.api.token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        }
     }
 }

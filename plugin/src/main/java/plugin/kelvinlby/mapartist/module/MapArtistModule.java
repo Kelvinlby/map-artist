@@ -12,7 +12,7 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.CONFIG;
 public class MapArtistModule extends Module {
     @Override
     public boolean enabledSetting() {
-        return CONFIG.get().enabled;
+        return CONFIG.get().settings.enabled;
     }
 
     @Override

@@ -6,7 +6,7 @@ import com.zenith.plugin.api.ZenithProxyPlugin;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
 import plugin.kelvinlby.mapartist.config.ConfigStore;
 import plugin.kelvinlby.mapartist.module.MapArtistModule;
-import plugin.kelvinlby.mapartist.web.WebServer;
+import plugin.kelvinlby.mapartist.api.AgentApiServer;
 
 import java.nio.file.Path;
 
@@ -25,14 +25,14 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
 
     public static ComponentLogger LOG;
     public static ConfigStore CONFIG;
-    public static WebServer WEB;
+    public static AgentApiServer API;
 
     @Override
     public void onLoad(PluginAPI pluginAPI) {
         LOG = pluginAPI.getLogger();
         LOG.info("MapArtist loading...");
 
-        // config must be loaded before the module or web server read it
+        // config must be loaded before the module or API server read it
         CONFIG = new ConfigStore(CONFIG_FILE);
         try {
             CONFIG.load();
@@ -42,11 +42,11 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
 
         pluginAPI.registerModule(new MapArtistModule());
 
-        WEB = new WebServer(CONFIG);
+        API = new AgentApiServer(CONFIG);
         try {
-            WEB.start();
+            API.start();
         } catch (Exception e) {
-            LOG.error("Failed to start web UI on {}:{}", CONFIG.get().web.host, CONFIG.get().web.port, e);
+            LOG.error("Failed to start agent API on {}:{}", CONFIG.get().api.host, CONFIG.get().api.port, e);
         }
 
         // ZenithProxy's stop ends in System.exit, so a shutdown hook covers proxy stop as well as SIGTERM
@@ -56,7 +56,7 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
     }
 
     private static void shutdown() {
-        WEB.stop();
+        API.stop();
         if (!CONFIG.isSynced()) return; // load failed and nothing was edited: keep the user's file as is
         try {
             CONFIG.save();

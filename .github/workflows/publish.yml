@@ -1,11 +1,16 @@
 name: Publish Plugin
 
+# Releases the plugin jar only. The website is not released from here.
+
 on:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugin
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -33,7 +38,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: plugin
-          path: build/libs/*.jar
+          path: plugin/build/libs/*.jar
           archive: false
           if-no-files-found: error
 
@@ -44,5 +49,5 @@ jobs:
         uses: ncipollo/release-action@v1
         with:
           tag: ${{ env.PLUGIN_VERSION }}
-          artifacts: build/libs/*.jar
+          artifacts: plugin/build/libs/*.jar
           generateReleaseNotes: true
