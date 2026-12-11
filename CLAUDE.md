@@ -30,7 +30,7 @@ doc/        research notes on Minecraft map mechanics (MC 26.3) and designs (bui
 - The website connects to each agent over HTTP with `Authorization: Bearer <token>`. Agents on other machines bind to a reachable address behind a firewall, VPN or SSH tunnel.
 - Protocol version 1, routes under `/v1/`: `GET info`, `GET status`, `GET/PUT settings`, `GET events` (Server-Sent Events: `settings` on change, `status` every second).
 - `protocol` in `/v1/info` is the major version; an incompatible change bumps it and the URL prefix. Adding fields or routes is compatible. The website refuses agents with another version.
-- Task routes (`PUT/DELETE /v1/task`, `status.task`, `event: task`) are planned, not built.
+- Task routes: `PUT /v1/task` (a `BuildTask`; `409` while one runs, `503` until the build machine is loaded), `DELETE /v1/task` (cancel), `POST /v1/task/release-control`; `status.task`, `status.inventory` and `event: task` report progress. The website reaches them through `AgentHub.putTask/cancelTask/releaseControl` and `/api/agents/:id/task`.
 
 ## Plugin (plugin/)
 

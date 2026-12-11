@@ -1,6 +1,6 @@
 /**
  * The website's link to one agent: checks /v1/info, then follows /v1/events and keeps the
- * latest status and settings. Reconnects with backoff until stopped. See protocol/agent-api.md.
+ * latest status and settings, and the recent task events. Reconnects with backoff until stopped. See protocol/agent-api.md.
  */
 
 import {
@@ -8,8 +8,11 @@ import {
   type AgentInfo,
   type AgentSettings,
   type AgentStatus,
+  type BuildTask,
+  type TaskEvent,
+  type TaskStatus,
 } from '../../shared/agent-protocol.ts';
-import type { AgentView, LinkState } from '../../shared/website-api.ts';
+import type { AgentView, LinkState, TaskEventRecord } from '../../shared/website-api.ts';
 import type { AgentRecord } from '../store.ts';
 import { parseSse } from './sse.ts';
 
@@ -18,6 +21,10 @@ const REQUEST_TIMEOUT_MS = 5_000;
 const SILENCE_TIMEOUT_MS = 10_000;
 const MIN_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 30_000;
+/** Task events kept per agent for the UI. */
+const TASK_EVENT_HISTORY = 50;
+
+export type TaskEventListener = (event: TaskEvent) => void;
 
 export class AgentHttpError extends Error {
   readonly status: number;
@@ -35,6 +42,8 @@ export class AgentClient {
   private info: AgentInfo | null = null;
   private status: AgentStatus | null = null;
   private settings: AgentSettings | null = null;
+  private taskEvents: TaskEventRecord[] = [];
+  private readonly taskListeners = new Set<TaskEventListener>();
   private readonly stopper = new AbortController();
 
   constructor(record: AgentRecord) {
@@ -59,7 +68,31 @@ export class AgentClient {
       info: this.info,
       status: this.status,
       settings: this.settings,
+      taskEvents: [...this.taskEvents],
     };
+  }
+
+  /** Calls the listener for every `task` event from now on. Returns a function that removes it. */
+  onTaskEvent(listener: TaskEventListener): () => void {
+    this.taskListeners.add(listener);
+    return () => this.taskListeners.delete(listener);
+  }
+
+  /** PUT /v1/task. Throws AgentHttpError 409 when a task is running, 400 on a bad task, 503 when the agent cannot run tasks. */
+  async putTask(task: BuildTask): Promise<TaskStatus | null> {
+    const status = await this.request<TaskStatus | null>('/v1/task', { method: 'PUT', body: JSON.stringify(task) });
+    if (this.status) this.status = { ...this.status, task: status ?? null };
+    return status ?? null;
+  }
+
+  /** DELETE /v1/task: cancel the current task (no-op when there is none). */
+  async cancelTask(): Promise<void> {
+    await this.request<void>('/v1/task', { method: 'DELETE' });
+  }
+
+  /** POST /v1/task/release-control: let a player take over; the task pauses until control is locked again. */
+  async releaseControl(): Promise<void> {
+    await this.request<void>('/v1/task/release-control', { method: 'POST' });
   }
 
   async putSettings(settings: AgentSettings): Promise<AgentSettings> {
@@ -115,6 +148,7 @@ export class AgentClient {
         this.lastSeen = lastEvent;
         if (ev.event === 'status') this.status = JSON.parse(ev.data) as AgentStatus;
         else if (ev.event === 'settings') this.settings = JSON.parse(ev.data) as AgentSettings;
+        else if (ev.event === 'task') this.taskEvent(JSON.parse(ev.data) as TaskEvent);
       }
     } catch (e) {
       if (conn.signal.aborted && !this.stopper.signal.aborted) throw conn.signal.reason;
@@ -122,6 +156,18 @@ export class AgentClient {
     } finally {
       clearInterval(watchdog);
       conn.abort();
+    }
+  }
+
+  private taskEvent(event: TaskEvent): void {
+    this.taskEvents.push({ at: Date.now(), event });
+    if (this.taskEvents.length > TASK_EVENT_HISTORY) this.taskEvents.splice(0, this.taskEvents.length - TASK_EVENT_HISTORY);
+    for (const listener of this.taskListeners) {
+      try {
+        listener(event);
+      } catch (e) {
+        console.error(`Task event listener failed for agent ${this.record.id}:`, e);
+      }
     }
   }
 
@@ -142,7 +188,7 @@ export class AgentClient {
       throw new AgentHttpError(res.status, `${init.method ?? 'GET'} ${path}: ${message}`);
     }
     this.lastSeen = Date.now();
-    return JSON.parse(text) as T;
+    return (text ? JSON.parse(text) : undefined) as T;
   }
 
   private url(path: string): string {

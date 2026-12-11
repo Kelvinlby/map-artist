@@ -5,6 +5,7 @@ import type { AgentSettings } from '../shared/agent-protocol.ts';
 import type { ApiError, NewAgent } from '../shared/website-api.ts';
 import { AgentHttpError } from './agents/agent-client.ts';
 import type { AgentHub } from './agents/agent-hub.ts';
+import { validateBuildTask } from './agents/build-task.ts';
 
 export function createApi(hub: AgentHub): Hono {
   const api = new Hono();
@@ -35,8 +36,34 @@ export function createApi(hub: AgentHub): Hono {
       const saved = await hub.putSettings(Number(c.req.param('id')), body);
       return saved ? c.json(saved) : fail(c, 404, 'No such agent');
     } catch (e) {
-      const status = e instanceof AgentHttpError && e.status === 400 ? 400 : 502;
-      return fail(c, status, e instanceof Error ? e.message : String(e));
+      return agentFailure(c, e);
+    }
+  });
+
+  api.put('/agents/:id/task', async (c) => {
+    const task = validateBuildTask(await readJson(c));
+    if (typeof task === 'string') return fail(c, 400, task);
+    try {
+      const result = await hub.putTask(Number(c.req.param('id')), task);
+      return result ? c.json(result) : fail(c, 404, 'No such agent');
+    } catch (e) {
+      return agentFailure(c, e);
+    }
+  });
+
+  api.delete('/agents/:id/task', async (c) => {
+    try {
+      return (await hub.cancelTask(Number(c.req.param('id')))) ? c.body(null, 204) : fail(c, 404, 'No such agent');
+    } catch (e) {
+      return agentFailure(c, e);
+    }
+  });
+
+  api.post('/agents/:id/task/release-control', async (c) => {
+    try {
+      return (await hub.releaseControl(Number(c.req.param('id')))) ? c.body(null, 204) : fail(c, 404, 'No such agent');
+    } catch (e) {
+      return agentFailure(c, e);
     }
   });
 
@@ -51,8 +78,15 @@ async function readJson(c: Context): Promise<unknown> {
   }
 }
 
-function fail(c: Context, status: 400 | 404 | 409 | 502, error: string) {
+function fail(c: Context, status: 400 | 404 | 409 | 502 | 503, error: string) {
   return c.json({ error } satisfies ApiError, status);
+}
+
+/** Passes the agent's 400, 409 and 503 through; anything else (unreachable, 5xx) is a 502. */
+function agentFailure(c: Context, e: unknown) {
+  const message = e instanceof Error ? e.message : String(e);
+  if (e instanceof AgentHttpError && (e.status === 400 || e.status === 409 || e.status === 503)) return fail(c, e.status, message);
+  return fail(c, 502, message);
 }
 
 function parseNewAgent(body: unknown): NewAgent | string {

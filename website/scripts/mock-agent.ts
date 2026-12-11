@@ -6,20 +6,42 @@
  *   npm run mock-agent -- --port 8702 --token dev
  *
  * Then add http://127.0.0.1:8701 (token "dev") etc. in the website.
+ *
+ * It accepts a task (PUT /v1/task) and fakes its progress through the machine's states, one step per
+ * `--step-ms` (default 1000): prepare, then per trip its loads (restock, edit, audit) and hold rows, then lock and
+ * deliver. It emits `task` events (a warning midway, done at the end), supports DELETE /v1/task (cancelled) and
+ * POST /v1/task/release-control (paused for 10 steps, then resumed).
  */
 
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { parseArgs } from 'node:util';
-import { PROTOCOL_VERSION, type AgentSettings, type AgentStatus } from '../src/shared/agent-protocol.ts';
+import {
+  BLUEPRINT_BYTES,
+  PROTOCOL_VERSION,
+  type AgentSettings,
+  type AgentStatus,
+  type BuildTask,
+  type InventoryStatus,
+  type TaskEvent,
+  type TaskStatus,
+} from '../src/shared/agent-protocol.ts';
+import { validateBuildTask } from '../src/server/agents/build-task.ts';
 
 const { values } = parseArgs({
   options: {
     port: { type: 'string', default: '8701' },
     token: { type: 'string', default: 'dev' },
     host: { type: 'string', default: '127.0.0.1' },
+    'step-ms': { type: 'string', default: '1000' },
+    'status-ms': { type: 'string', default: '1000' },
+    trips: { type: 'string', default: '4' },
   },
 });
+const stepMs = Number(values['step-ms']);
+/** The protocol sends status every second; tests shorten it. */
+const statusMs = Number(values['status-ms']);
+const tripCount = Math.max(1, Number(values.trips));
 const port = Number(values.port);
 const token = values.token!;
 const agentId = randomUUID();
@@ -41,8 +63,124 @@ function status(): AgentStatus {
       health: 20,
       food: 20,
     },
-    task: null,
+    task: task ? { ...task.status } : null,
+    inventory: inventory(),
   };
+}
+
+// ---- fake task ----
+
+const TERMINAL = new Set(['DONE', 'FAILED', 'CANCELLED']);
+const LOADS_PER_TRIP = 2;
+const HOLD_ROWS = 4;
+const RELEASE_STEPS = 10;
+
+interface MockTask {
+  input: BuildTask;
+  status: TaskStatus;
+  steps: Generator<void, void, void>;
+  /** Steps left in a control release; 0 when not released. */
+  released: number;
+  /** The state to go back to after a release. */
+  before: string;
+}
+
+let task: MockTask | null = null;
+const streams = new Set<ServerResponse>();
+
+function inventory(): InventoryStatus {
+  const block = task && !TERMINAL.has(task.status.state) ? Object.values(task.input.palette)[0] : undefined;
+  return {
+    items: block ? { [block]: 64 * (1 + (task!.status.load % 3)) } : {},
+    tools: [{ item: 'minecraft:diamond_pickaxe', durability: 1500, maxDurability: 1561, mending: true }],
+    food: 32,
+    totem: true,
+  };
+}
+
+function emit(kind: TaskEvent['kind'], reason: string | null, detail: unknown = null): void {
+  if (!task) return;
+  const event: TaskEvent = { id: task.status.id, kind, reason, detail };
+  for (const res of streams) res.write(`event: task\ndata: ${JSON.stringify(event)}\n\n`);
+}
+
+/** The fake machine: each yield is one step. */
+function* run(t: MockTask): Generator<void, void, void> {
+  const s = t.status;
+  for (const state of ['VALIDATE', 'PREPARE.LOCK_CONTROL', 'PREPARE.GUARD_MODULES', 'PREPARE.DUMP_INVENTORY',
+    'PREPARE.EQUIP', 'PREPARE.FETCH_MAP', 'PREPARE.PLAN']) {
+    s.state = state;
+    yield;
+  }
+  s.trips = tripCount;
+  s.loads = tripCount * LOADS_PER_TRIP;
+  s.state = 'PREPARE.CREATE_MAP';
+  yield;
+  s.mapId = 1000 + Math.floor(Math.random() * 9000);
+  for (let trip = 1; trip <= tripCount; trip++) {
+    s.trip = trip;
+    for (let l = 0; l < LOADS_PER_TRIP; l++) {
+      s.load++;
+      for (const state of ['BUILD.SERVICE_STOP', 'BUILD.RESTOCK', 'BUILD.TO_BAND', 'BUILD.EDIT', 'BUILD.COLLECT', 'BUILD.AUDIT']) {
+        s.state = state;
+        yield;
+      }
+    }
+    s.state = 'BUILD.TO_LANE';
+    yield;
+    s.state = 'BUILD.HOLD';
+    for (let row = 1; row <= HOLD_ROWS; row++) {
+      s.holdRow = Math.round(((trip - 1 + row / HOLD_ROWS) * 128) / tripCount);
+      yield;
+    }
+    s.state = 'BUILD.VERIFY';
+    yield;
+    s.pixelsVerified = Math.round((trip * BLUEPRINT_BYTES) / tripCount);
+    if (trip === Math.ceil(tripCount / 2)) emit('warning', 'restock chest low', { item: Object.values(t.input.palette)[0] ?? null });
+  }
+  for (const state of ['FINAL_VERIFY', 'LOCK_MAP', 'DELIVER', 'CLEANUP', 'RESTORE']) {
+    s.state = state;
+    yield;
+  }
+  s.state = 'DONE';
+  emit('done', null, { mapId: s.mapId });
+}
+
+function step(): void {
+  if (!task || TERMINAL.has(task.status.state)) return;
+  if (task.released > 0) {
+    if (--task.released === 0) {
+      task.status.paused = null;
+      task.status.state = task.before;
+      emit('resumed', 'control locked again');
+    }
+    return;
+  }
+  task.steps.next();
+}
+setInterval(step, stepMs);
+
+function startTask(input: BuildTask): TaskStatus {
+  const t: MockTask = {
+    input,
+    status: {
+      id: input.taskId, state: 'VALIDATE', trip: 0, trips: 0, load: 0, loads: 0, holdRow: 0,
+      pixelsVerified: 0, defects: 0, mapId: null, paused: null,
+    },
+    steps: undefined as unknown as Generator<void, void, void>,
+    released: 0,
+    before: '',
+  };
+  t.steps = run(t);
+  task = t;
+  t.steps.next(); // enter VALIDATE
+  return { ...t.status };
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  return body;
 }
 
 function authorized(req: IncomingMessage): boolean {
@@ -56,7 +194,7 @@ function json(res: ServerResponse, code: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   if (!authorized(req)) return json(res, 401, { error: 'Missing or wrong bearer token' });
   const route = `${req.method} ${req.url}`;
   switch (route) {
@@ -67,8 +205,7 @@ createServer(async (req, res) => {
     case 'GET /v1/settings':
       return json(res, 200, settings);
     case 'PUT /v1/settings': {
-      let body = '';
-      for await (const chunk of req) body += chunk;
+      const body = await readBody(req);
       try {
         const parsed = JSON.parse(body) as AgentSettings;
         if (typeof parsed?.enabled !== 'boolean') throw new Error('enabled must be a boolean');
@@ -78,8 +215,39 @@ createServer(async (req, res) => {
         return json(res, 400, { error: String(e) });
       }
     }
+    case 'PUT /v1/task': {
+      if (task && !TERMINAL.has(task.status.state)) return json(res, 409, { error: `Task ${task.status.id} is running` });
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await readBody(req));
+      } catch (e) {
+        return json(res, 400, { error: String(e) });
+      }
+      const input = validateBuildTask(parsed);
+      if (typeof input === 'string') return json(res, 400, { error: input });
+      return json(res, 200, startTask(input));
+    }
+    case 'DELETE /v1/task':
+      if (task && !TERMINAL.has(task.status.state)) {
+        task.status.state = 'CANCELLED';
+        task.status.paused = null;
+        emit('cancelled', 'cancelled by the website');
+      }
+      res.writeHead(204, { 'Cache-Control': 'no-store' });
+      return res.end();
+    case 'POST /v1/task/release-control':
+      if (task && !TERMINAL.has(task.status.state) && task.released === 0) {
+        task.released = RELEASE_STEPS;
+        task.before = task.status.state;
+        task.status.state = 'PAUSED';
+        task.status.paused = { reason: 'control released', item: null };
+        emit('paused', 'control released');
+      }
+      res.writeHead(204, { 'Cache-Control': 'no-store' });
+      return res.end();
     case 'GET /v1/events': {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+      streams.add(res);
       let last = '';
       const tick = () => {
         const s = JSON.stringify(settings);
@@ -88,11 +256,19 @@ createServer(async (req, res) => {
         res.write(`event: status\ndata: ${JSON.stringify(status())}\n\n`);
       };
       tick();
-      const t = setInterval(tick, 1_000);
-      req.on('close', () => clearInterval(t));
+      const t = setInterval(tick, statusMs);
+      req.on('close', () => {
+        clearInterval(t);
+        streams.delete(res);
+      });
       return;
     }
     default:
       return json(res, 404, { error: 'Not found' });
   }
-}).listen(port, values.host, () => console.log(`mock agent ${agentId} on http://${values.host}:${port} (token "${token}")`));
+});
+server.listen(port, values.host, () => {
+  const addr = server.address();
+  const actual = typeof addr === 'object' && addr ? addr.port : port;
+  console.log(`mock agent ${agentId} on http://${values.host}:${actual} (token "${token}")`);
+});
