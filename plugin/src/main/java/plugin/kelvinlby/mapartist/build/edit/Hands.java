@@ -1,0 +1,227 @@
+package plugin.kelvinlby.mapartist.build.edit;
+
+import com.zenith.feature.inventory.InventoryActionRequest;
+import com.zenith.feature.inventory.actions.MoveToHotbarSlot;
+import com.zenith.feature.inventory.actions.SetHeldItem;
+import com.zenith.feature.player.Input;
+import com.zenith.feature.player.InputRequest;
+import com.zenith.mc.block.Block;
+import com.zenith.mc.block.BlockRegistry;
+import com.zenith.mc.item.ItemData;
+import com.zenith.mc.item.ItemRegistry;
+import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
+import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
+import plugin.kelvinlby.mapartist.build.io.Inventory;
+import plugin.kelvinlby.mapartist.interact.Hotbar;
+import plugin.kelvinlby.mapartist.interact.Rotations;
+import plugin.kelvinlby.mapartist.navigate.Walker;
+import plugin.kelvinlby.mapartist.navigate.geom.AABB;
+import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
+import plugin.kelvinlby.mapartist.navigate.geom.Vec3;
+import plugin.kelvinlby.mapartist.navigate.walk.States;
+
+import java.util.List;
+import java.util.Map;
+
+import static com.zenith.Globals.INPUTS;
+import static com.zenith.Globals.INVENTORY;
+import static com.zenith.feature.player.World.getBlockStateId;
+
+/**
+ * What the edit steps share: item ids, the hotbar slots blocks may use (never the pickaxe 0, the food 7 or the map 8,
+ * nor a tool slot), held-item switches, line of sight and standing height. Runs on the client tick thread.
+ */
+final class Hands {
+	/** Input priority of edit clicks: one above the walker, so a click wins over the walker's hold keys in the same tick. */
+	static final int INPUT_PRIORITY = Walker.INPUT_PRIORITY + 1;
+	static final int INVENTORY_PRIORITY = Walker.INVENTORY_PRIORITY;
+	static final int MAP_HOTBAR = 8, FOOD_HOTBAR = 7, PICKAXE_HOTBAR = 0;
+	/** Eye height of a standing player. */
+	static final double EYES = 1.62;
+
+	private Hands() {
+	}
+
+	/** {@code stone} -> {@code minecraft:stone}. */
+	static String id(String name) {
+		if (name == null) return null;
+		return name.indexOf(':') >= 0 ? name : "minecraft:" + name;
+	}
+
+	/** {@code minecraft:stone} -> {@code stone} (ZenithProxy registry names). */
+	static String bare(String id) {
+		if (id == null) return null;
+		return id.startsWith("minecraft:") ? id.substring("minecraft:".length()) : id;
+	}
+
+	/** Item id of a stack, null when empty. */
+	static String itemId(ItemStack stack) {
+		if (Hotbar.empty(stack)) return null;
+		ItemData item = ItemRegistry.REGISTRY.get(stack.getId());
+		return item == null ? null : id(item.name());
+	}
+
+	static int stackSize(ItemStack stack) {
+		ItemData item = Hotbar.empty(stack) ? null : ItemRegistry.REGISTRY.get(stack.getId());
+		return item == null ? 64 : Math.max(1, item.stackSize());
+	}
+
+	/** The block of an item id, or null. */
+	static Block block(String itemId) {
+		return itemId == null ? null : BlockRegistry.REGISTRY.get(bare(itemId));
+	}
+
+	/** Whether a stack of the item with room left is carried (a pick-up of it needs no free slot). */
+	static boolean roomInStack(String itemId) {
+		for (int slot = Hotbar.MAIN_START; slot < Hotbar.HOTBAR_START + 9; slot++) {
+			ItemStack s = Hotbar.stack(slot);
+			if (itemId.equals(itemId(s)) && s.getAmount() < stackSize(s)) return true;
+		}
+		return false;
+	}
+
+	/** Whether a drop of this item would fit: a free block slot, or a carried stack of it with room. */
+	static boolean fits(String itemId) {
+		return itemId == null || roomInStack(itemId) || Inventory.freeBlockSlots() > 0;
+	}
+
+	/**
+	 * The item a block drops when mined by hand or pickaxe (no silk touch): the common ground and stone cases; otherwise
+	 * the block's own item. Only used to check there is room for it.
+	 */
+	static String drop(String blockId) {
+		if (blockId == null) return null;
+		return switch (bare(blockId)) {
+			case "grass_block", "podzol", "mycelium", "dirt_path", "farmland", "rooted_dirt" -> "minecraft:dirt";
+			case "stone" -> "minecraft:cobblestone";
+			case "deepslate" -> "minecraft:cobbled_deepslate";
+			case "short_grass", "tall_grass", "fern", "large_fern", "snow", "air", "cave_air", "water", "lava", "glass", "glass_pane" -> null;
+			default -> id(blockId);
+		};
+	}
+
+	/** Hotbar indexes a block may go into: 1..3 beyond the configured tools, 4..6, never holding a protected item. */
+	static int[] blockHotbar(List<String> tools) {
+		int first = 1 + Math.min(3, tools == null ? 0 : tools.size());
+		int[] out = new int[FOOD_HOTBAR - first];
+		for (int i = 0; i < out.length; i++) out[i] = first + i;
+		return out;
+	}
+
+	private static boolean usable(int hotbar, List<String> tools) {
+		for (int h : blockHotbar(tools)) {
+			if (h != hotbar) continue;
+			String id = itemId(Hotbar.stack(Hotbar.HOTBAR_START + h));
+			return id == null || !Inventory.protectedItem(id);
+		}
+		return false;
+	}
+
+	/**
+	 * Gets a stack of the item into the hand, using block hotbar slots only. Returns 1 when held, 0 while a switch is on
+	 * its way, -1 when none is carried.
+	 *
+	 * @param rotate a counter the caller keeps, choosing which block slot to overwrite when none is empty
+	 */
+	static int holdItem(Object owner, String itemId, List<String> tools, int[] rotate) {
+		int sel = Hotbar.selected();
+		if (itemId.equals(itemId(Hotbar.held())) && usable(sel, tools)) return 1;
+		int[] slots = blockHotbar(tools);
+		for (int h : slots) {
+			if (usable(h, tools) && itemId.equals(itemId(Hotbar.stack(Hotbar.HOTBAR_START + h)))) {
+				select(owner, h);
+				return 0;
+			}
+		}
+		int source = -1;
+		for (int slot = Hotbar.MAIN_START; slot <= Hotbar.MAIN_END && source < 0; slot++) {
+			if (itemId.equals(itemId(Hotbar.stack(slot)))) source = slot;
+		}
+		// A block that landed in a non-block hotbar slot (an empty tool or food slot)
+		for (int h = 0; h < 9 && source < 0; h++) {
+			if (h == MAP_HOTBAR) continue;
+			if (itemId.equals(itemId(Hotbar.stack(Hotbar.HOTBAR_START + h)))) source = Hotbar.HOTBAR_START + h;
+		}
+		if (source < 0) return -1;
+		int target = -1;
+		for (int h : slots) {
+			if (usable(h, tools) && Hotbar.empty(Hotbar.stack(Hotbar.HOTBAR_START + h))) {
+				target = h;
+				break;
+			}
+		}
+		if (target < 0) {
+			for (int i = 0; i < slots.length && target < 0; i++) {
+				int h = slots[Math.floorMod(rotate[0]++, slots.length)];
+				if (usable(h, tools)) target = h;
+			}
+		}
+		if (target < 0) return -1;
+		if (INVENTORY.hasActiveRequest()) return 0;
+		INVENTORY.submit(InventoryActionRequest.builder().owner(owner).priority(INVENTORY_PRIORITY)
+			.actions(new MoveToHotbarSlot(source, MoveToHotbarAction.from(target))).build());
+		return 0;
+	}
+
+	/** Selects a hotbar index (no-op when selected or a request is under way). */
+	static void select(Object owner, int hotbar) {
+		if (Hotbar.selected() == hotbar || INVENTORY.hasActiveRequest()) return;
+		INVENTORY.submit(InventoryActionRequest.builder().owner(owner).priority(INVENTORY_PRIORITY).actions(new SetHeldItem(hotbar)).build());
+	}
+
+	/** I1: the map is never selected while editing. Returns true when it was (a switch to the pickaxe went out). */
+	static boolean deselectMap(Object owner) {
+		if (Hotbar.selected() != MAP_HOTBAR) return false;
+		select(owner, PICKAXE_HOTBAR);
+		return true;
+	}
+
+	static void submit(Object owner, Input.Builder keys, Rotations.Rotation look) {
+		INPUTS.submit(InputRequest.builder().owner(owner).input(keys.build()).yaw(look.yaw()).pitch(look.pitch()).priority(INPUT_PRIORITY).build());
+	}
+
+	/**
+	 * Whether the straight line from {@code from} to {@code to} passes through no collision box of a block other than
+	 * the ignored ones (a click there reaches its block).
+	 */
+	static boolean clear(Vec3 from, Vec3 to, BlockPos... ignore) {
+		double len = from.distanceTo(to);
+		int steps = (int) Math.ceil(len / 0.05);
+		Vec3 d = to.subtract(from);
+		outer:
+		for (int i = 1; i < steps; i++) {
+			Vec3 p = from.add(d.scale((double) i / steps));
+			if (p.distanceTo(to) < 0.08) break;
+			BlockPos bp = BlockPos.containing(p.x(), p.y(), p.z());
+			for (BlockPos ig : ignore) if (ig.equals(bp)) continue outer;
+			int s = getBlockStateId(bp.getX(), bp.getY(), bp.getZ());
+			double lx = p.x() - bp.getX(), ly = p.y() - bp.getY(), lz = p.z() - bp.getZ();
+			for (AABB b : States.boxes(s, bp.getX(), bp.getY(), bp.getZ())) {
+				if (lx > b.minX() && lx < b.maxX() && ly > b.minY() && ly < b.maxY() && lz > b.minZ() && lz < b.maxZ()) return false;
+			}
+		}
+		return true;
+	}
+
+	/** Whether a block has a collision box. */
+	static boolean solid(int x, int y, int z) {
+		return !States.boxes(getBlockStateId(x, y, z), x, y, z).isEmpty();
+	}
+
+	/**
+	 * The feet Y a player would stand at in column (x, z), searching down from {@code top}: one above the highest
+	 * block with a collision box that has two free blocks over it; {@code fallback} when none is found down to {@code bottom}.
+	 */
+	static int feetY(int x, int z, int top, int bottom, int fallback) {
+		for (int y = top; y >= bottom; y--) {
+			if (solid(x, y, z) && !solid(x, y + 1, z) && !solid(x, y + 2, z)) return y + 1;
+		}
+		return fallback;
+	}
+
+	/** Item id -> count from a map, 0 when absent. */
+	static int get(Map<String, Integer> m, String key) {
+		Integer v = m == null ? null : m.get(key);
+		return v == null ? 0 : v;
+	}
+}
