@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { TaskStatus } from '../shared/agent-protocol.ts';
 import type { AgentView } from '../shared/website-api.ts';
 import { api } from './api.ts';
 
@@ -53,6 +54,7 @@ export function App() {
                 <th>Player</th>
                 <th>Position</th>
                 <th>Module</th>
+                <th>Task</th>
                 <th />
               </tr>
             </thead>
@@ -62,6 +64,10 @@ export function App() {
                   key={a.id}
                   agent={a}
                   onToggle={act(() => api.putSettings(a.id, { enabled: !a.settings?.enabled }))}
+                  onCancelTask={act(async () => {
+                    if (confirm(`Cancel the task on "${a.name}"?`)) await api.cancelTask(a.id);
+                  })}
+                  onReleaseControl={act(() => api.releaseControl(a.id))}
                   onRemove={act(async () => {
                     if (confirm(`Remove agent "${a.name}"?`)) await api.removeAgent(a.id);
                   })}
@@ -76,9 +82,22 @@ export function App() {
   );
 }
 
-function AgentRow({ agent: a, onToggle, onRemove }: { agent: AgentView; onToggle: () => void; onRemove: () => void }) {
+const TERMINAL = new Set(['DONE', 'FAILED', 'CANCELLED']);
+
+interface AgentRowProps {
+  agent: AgentView;
+  onToggle: () => void;
+  onRemove: () => void;
+  onCancelTask: () => void;
+  onReleaseControl: () => void;
+}
+
+function AgentRow({ agent: a, onToggle, onRemove, onCancelTask, onReleaseControl }: AgentRowProps) {
   const conn = a.status?.connection;
   const p = a.status?.player;
+  const task = a.status?.task ?? null;
+  const running = task !== null && !TERMINAL.has(task.state);
+  const lastEvent = a.taskEvents.at(-1)?.event;
   return (
     <tr>
       <td>
@@ -98,9 +117,39 @@ function AgentRow({ agent: a, onToggle, onRemove }: { agent: AgentView; onToggle
         </button>
       </td>
       <td>
+        <TaskCell task={task} />
+        {lastEvent && (
+          <div className="muted small">
+            {lastEvent.kind}{lastEvent.reason ? `: ${lastEvent.reason}` : ''}
+          </div>
+        )}
+        {running && a.link === 'online' && (
+          <div>
+            <button onClick={onReleaseControl}>Release control</button>{' '}
+            <button className="danger" onClick={onCancelTask}>Cancel</button>
+          </div>
+        )}
+      </td>
+      <td>
         <button className="danger" onClick={onRemove}>Remove</button>
       </td>
     </tr>
+  );
+}
+
+function TaskCell({ task }: { task: TaskStatus | null }) {
+  if (!task) return <span className="muted">-</span>;
+  const percent = Math.floor((task.pixelsVerified / (128 * 128)) * 100);
+  return (
+    <div>
+      <strong>{task.id}</strong> {task.state}
+      {task.paused && <span className="error small"> paused: {task.paused.reason}{task.paused.item ? ` (${task.paused.item})` : ''}</span>}
+      <div className="muted small">
+        trip {task.trip}/{task.trips}, load {task.load}/{task.loads}, row {task.holdRow}, {percent}% verified
+        {task.defects > 0 ? `, ${task.defects} defects` : ''}
+        {task.mapId !== null ? `, map #${task.mapId}` : ''}
+      </div>
+    </div>
   );
 }
 

@@ -20,4 +20,6 @@ export const api = {
   addAgent: (agent: NewAgent) => call<AgentView>('POST', '/agents', agent),
   removeAgent: (id: number) => call<void>('DELETE', `/agents/${id}`),
   putSettings: (id: number, settings: AgentSettings) => call<AgentSettings>('PUT', `/agents/${id}/settings`, settings),
+  cancelTask: (id: number) => call<void>('DELETE', `/agents/${id}/task`),
+  releaseControl: (id: number) => call<void>('POST', `/agents/${id}/task/release-control`),
 };

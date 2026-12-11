@@ -34,6 +34,8 @@ No Minecraft needed: start fake agents and add them in the UI (URL `http://127.0
 npm run mock-agent -- --port 8701 --token dev
 ```
 
+A mock agent accepts tasks (`PUT /api/agents/:id/task` with a `BuildTask`, see `protocol/agent-api.md`) and fakes their progress, one state per `--step-ms` (default 1000) over `--trips` trips (default 4). It supports cancel (`DELETE /api/agents/:id/task`) and release control (`POST /api/agents/:id/task/release-control`, paused for 10 steps).
+
 Checks: `npm run typecheck`, `npm test`.
 
 ## Layout

@@ -1,5 +1,9 @@
 package plugin.kelvinlby.mapartist.api;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.sun.net.httpserver.HttpExchange;
@@ -7,6 +11,9 @@ import com.sun.net.httpserver.HttpServer;
 import com.zenith.Proxy;
 import com.zenith.module.api.Module;
 import plugin.kelvinlby.mapartist.BuildConstants;
+import plugin.kelvinlby.mapartist.MapArtistPlugin;
+import plugin.kelvinlby.mapartist.build.BuildTask;
+import plugin.kelvinlby.mapartist.build.TaskRunner;
 import plugin.kelvinlby.mapartist.config.ConfigStore;
 import plugin.kelvinlby.mapartist.module.MapArtistModule;
 
@@ -15,8 +22,13 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static com.zenith.Globals.CACHE;
 import static com.zenith.Globals.MODULE;
@@ -32,17 +44,26 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  *   <li>{@code GET /v1/info} - protocol version and agent identity</li>
  *   <li>{@code GET /v1/status} - runtime state snapshot</li>
  *   <li>{@code GET /v1/settings}, {@code PUT /v1/settings} - website-editable settings, saved immediately</li>
- *   <li>{@code GET /v1/events} - Server-Sent Events stream of status and settings</li>
+ *   <li>{@code PUT /v1/task}, {@code DELETE /v1/task}, {@code POST /v1/task/release-control} - the build task</li>
+ *   <li>{@code GET /v1/events} - Server-Sent Events stream of status, settings and task events</li>
  * </ul>
  */
 public final class AgentApiServer {
     /** Major version of the wire protocol. Bump on any incompatible change, together with the spec and the website. */
     public static final int PROTOCOL_VERSION = 1;
     private static final long EVENT_INTERVAL_MS = 1000;
+    /** Task events kept per open stream before the oldest are dropped (a stuck client must not grow memory). */
+    private static final int EVENT_QUEUE_LIMIT = 1000;
+    /** Serializes task records; nulls are written so {@code paused: null}, {@code mapId: null} are explicit. */
+    private static final Gson GSON = new GsonBuilder().serializeNulls().disableHtmlEscaping().create();
 
     private final ConfigStore store;
     private HttpServer server;
     private ExecutorService executor;
+    /** One queue of pending {@code event: task} lines per open {@code /v1/events} stream. */
+    private final Set<BlockingQueue<String>> streams = ConcurrentHashMap.newKeySet();
+    /** The TaskRunner our listener is registered on; {@link MapArtistPlugin#TASKS} may be set after we start. */
+    private TaskRunner listening;
 
     public AgentApiServer(ConfigStore store) {
         this.store = store;
@@ -56,9 +77,12 @@ public final class AgentApiServer {
         server.createContext("/v1/info", ex -> handle(ex, "GET", this::info));
         server.createContext("/v1/status", ex -> handle(ex, "GET", e -> sendJson(e, 200, status().toString())));
         server.createContext("/v1/settings", this::settings);
+        server.createContext("/v1/task/release-control", ex -> handle(ex, "POST", this::releaseControl));
+        server.createContext("/v1/task", this::task);
         server.createContext("/v1/events", ex -> handle(ex, "GET", this::events));
         server.createContext("/", ex -> handle(ex, null, e -> sendJson(e, 404, error("Not found"))));
         server.start();
+        tasks(); // registers the task listener if the runner already exists
         LOG.info("Agent API listening on http://{}:{}/v1/", api.host, api.port);
     }
 
@@ -99,25 +123,125 @@ public final class AgentApiServer {
         });
     }
 
+    private void task(HttpExchange ex) {
+        if ("DELETE".equals(ex.getRequestMethod())) {
+            handle(ex, "DELETE", e -> {
+                TaskRunner runner = tasks();
+                if (runner == null) { noRunner(e); return; }
+                runner.cancel();
+                sendEmpty(e, 204);
+            });
+            return;
+        }
+        handle(ex, "PUT", e -> {
+            TaskRunner runner = tasks();
+            if (runner == null) { noRunner(e); return; }
+            String body = new String(e.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            BuildTask task;
+            try {
+                task = parseTask(body);
+            } catch (JsonParseException | IllegalArgumentException bad) {
+                sendJson(e, 400, error(bad.getMessage()));
+                return;
+            }
+            try {
+                runner.start(task);
+            } catch (IllegalStateException busy) {
+                sendJson(e, 409, error(busy.getMessage() != null ? busy.getMessage() : "A task is already running"));
+                return;
+            } catch (IllegalArgumentException bad) {
+                sendJson(e, 400, error(bad.getMessage()));
+                return;
+            }
+            sendJson(e, 200, GSON.toJson(runner.status()));
+        });
+    }
+
+    private void releaseControl(HttpExchange ex) throws IOException {
+        TaskRunner runner = tasks();
+        if (runner == null) { noRunner(ex); return; }
+        runner.releaseControl();
+        sendEmpty(ex, 204);
+    }
+
+    /**
+     * Parses a {@code PUT /v1/task} body and runs the cheap structural checks; the machine's VALIDATE state does the rest
+     * (§1). Gson maps an unknown enum constant to null, so enum settings are checked here.
+     */
+    static BuildTask parseTask(String body) {
+        BuildTask task = GSON.fromJson(body, BuildTask.class);
+        if (task == null) throw new IllegalArgumentException("Empty body");
+        if (task.taskId == null || task.taskId.isBlank()) throw new IllegalArgumentException("taskId is required");
+        if (task.blueprint == null) throw new IllegalArgumentException("blueprint is required");
+        task.blueprintBytes(); // throws IllegalArgumentException on bad base64 or length
+        if (task.platform == null) throw new IllegalArgumentException("platform is required");
+        if (task.palette == null || task.palette.isEmpty()) throw new IllegalArgumentException("palette is required");
+        if (task.restockChests == null) throw new IllegalArgumentException("restockChests is required");
+        if (task.filler == null || task.filler.isBlank()) throw new IllegalArgumentException("filler is required");
+        var s = task.settings;
+        if (s == null) throw new IllegalArgumentException("settings must be an object (omit it for defaults)");
+        if (s.recycle == null || s.onDefect == null || s.onMapLost == null || s.onPlayerAttack == null
+            || s.onStranger == null || s.cleanup == null)
+            throw new IllegalArgumentException("settings has an unknown or null enum value");
+        if (s.tools == null) s.tools = new java.util.ArrayList<>();
+        return task;
+    }
+
+    private static void noRunner(HttpExchange ex) throws IOException {
+        sendJson(ex, 503, error("Task execution is not available on this agent yet"));
+    }
+
+    /**
+     * The task runner, or null. Registers this server's event listener the first time a given runner is seen, since
+     * {@link MapArtistPlugin#TASKS} may be set after the API server started.
+     */
+    private TaskRunner tasks() {
+        TaskRunner runner = MapArtistPlugin.TASKS;
+        if (runner == null) return null;
+        synchronized (this) {
+            if (listening != runner) {
+                listening = runner;
+                runner.addListener(event -> {
+                    if (MapArtistPlugin.TASKS != runner) return; // a replaced runner (should not happen)
+                    String json = GSON.toJson(event);
+                    for (BlockingQueue<String> queue : streams) {
+                        while (!queue.offer(json)) queue.poll(); // full: drop the oldest
+                    }
+                });
+            }
+        }
+        return runner;
+    }
+
     /** Streams {@code status} every second and {@code settings} whenever they change, until the client goes away or the server stops. */
     private void events(HttpExchange ex) throws IOException {
         ex.getResponseHeaders().set("Content-Type", "text/event-stream");
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         ex.sendResponseHeaders(200, 0);
         OutputStream out = ex.getResponseBody();
+        BlockingQueue<String> taskEvents = new LinkedBlockingQueue<>(EVENT_QUEUE_LIMIT);
+        streams.add(taskEvents);
         String lastSettings = null;
         try {
             while (!Thread.currentThread().isInterrupted()) {
+                tasks();
                 String settings = store.settingsJson();
                 if (!settings.equals(lastSettings)) {
                     writeEvent(out, "settings", settings);
                     lastSettings = settings;
                 }
                 writeEvent(out, "status", status().toString());
-                Thread.sleep(EVENT_INTERVAL_MS);
+                // until the next status is due, send task events as they come
+                long next = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(EVENT_INTERVAL_MS);
+                for (long left; (left = next - System.nanoTime()) > 0; ) {
+                    String event = taskEvents.poll(left, TimeUnit.NANOSECONDS);
+                    if (event != null) writeEvent(out, "task", event);
+                }
             }
         } catch (IOException | InterruptedException ignored) {
             // client disconnected or server stopping
+        } finally {
+            streams.remove(taskEvents);
         }
     }
 
@@ -140,7 +264,9 @@ public final class AgentApiServer {
         obj.add("connection", conn);
 
         obj.add("player", online ? player() : null);
-        obj.add("task", null); // no task execution yet
+        TaskRunner runner = tasks();
+        obj.add("task", runner != null ? tree(runner.status()) : JsonNull.INSTANCE);
+        obj.add("inventory", runner != null ? tree(runner.inventory()) : JsonNull.INSTANCE);
         return obj;
     }
 
@@ -158,6 +284,10 @@ public final class AgentApiServer {
         p.addProperty("health", self != null ? self.getHealth() : null);
         p.addProperty("food", self != null ? self.getFood() : null);
         return p;
+    }
+
+    private static JsonElement tree(Object value) {
+        return value == null ? JsonNull.INSTANCE : GSON.toJsonTree(value);
     }
 
     /** Pushes the config's enabled flag to the module. */
@@ -207,6 +337,11 @@ public final class AgentApiServer {
         var obj = new JsonObject();
         obj.addProperty("error", String.valueOf(message));
         return obj.toString();
+    }
+
+    private static void sendEmpty(HttpExchange ex, int status) throws IOException {
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        ex.sendResponseHeaders(status, -1);
     }
 
     private static void sendJson(HttpExchange ex, int status, String body) throws IOException {
