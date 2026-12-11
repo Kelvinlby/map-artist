@@ -1,0 +1,51 @@
+package plugin.kelvinlby.mapartist.build;
+
+import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
+
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * The task input (build-state-machine.md §1), as sent in {@code PUT /v1/task} and stored in {@code task.json}.
+ * Public mutable fields, deserialized with Gson. Positions are block positions; a station is used from within reach.
+ */
+public class BuildTask {
+	public String taskId = "";
+	/** 16384 bytes, base64: {@code colorId * 4 + shade} (0 LOW, 1 NORMAL, 2 HIGH), indexed {@code x + 128 * y}. */
+	public String blueprint = "";
+	/** Map color id -> block item id ({@code minecraft:red_concrete}) that gives that color. */
+	public Map<Integer, String> palette = new LinkedHashMap<>();
+	public Platform platform = new Platform();
+	/** Item id -> the one chest holding it: every palette item, the filler item, {@code minecraft:map}, {@code minecraft:glass_pane}. */
+	public Map<String, BlockPos> restockChests = new LinkedHashMap<>();
+	/** Item id used as filler (supports and references; any non-NONE block). Must have a restock chest. */
+	public String filler = "minecraft:cobblestone";
+	/** The bot's original items go here; tools and totems come from here. */
+	public BlockPos dumpChest;
+	public BlockPos foodChest;
+	public BlockPos productChest;
+	public BlockPos cartographyTable;
+	/** The feet block for mending; its lever is in this block or the one above. Null when no tool has mending. */
+	public BlockPos xpBath;
+	public BlockPos spawnPoint;
+	public BuildSettings settings = new BuildSettings();
+
+	public static class Platform {
+		/** Map cell: the map covers X [128a-64, 128a+63], Z [128b-64, 128b+63]. */
+		public int a, b;
+		/** Y of the ground block. The build uses G-1 .. G+2. */
+		public int groundY;
+	}
+
+	/** Decoded blueprint; throws IllegalArgumentException when not 16384 bytes of base64. */
+	public byte[] blueprintBytes() {
+		byte[] bytes = Base64.getDecoder().decode(blueprint);
+		if (bytes.length != 128 * 128) throw new IllegalArgumentException("blueprint must be 16384 bytes, got " + bytes.length);
+		return bytes;
+	}
+
+	public Cell cell() {
+		return new Cell(platform.a, platform.b, platform.groundY);
+	}
+}
