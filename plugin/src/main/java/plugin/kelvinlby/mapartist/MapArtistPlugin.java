@@ -4,6 +4,7 @@ import com.zenith.plugin.api.Plugin;
 import com.zenith.plugin.api.PluginAPI;
 import com.zenith.plugin.api.ZenithProxyPlugin;
 import net.kyori.adventure.text.logger.slf4j.ComponentLogger;
+import plugin.kelvinlby.mapartist.navigate.WalkLab;
 import plugin.kelvinlby.mapartist.navigate.Walker;
 import plugin.kelvinlby.mapartist.config.ConfigStore;
 import plugin.kelvinlby.mapartist.module.MapArtistModule;
@@ -45,6 +46,7 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
 
         pluginAPI.registerModule(new MapArtistModule());
         WALKER = new Walker();
+        WalkLab.startIfAsked(WALKER);
 
         API = new AgentApiServer(CONFIG);
         try {

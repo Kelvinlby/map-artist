@@ -49,9 +49,13 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * <p>One walk at a time: {@link #walkTo} replaces any walk under way (its future completes {@code CANCELLED}).
  */
 public final class Walker {
-	/** Input request priority: above ZenithProxy's idle modules, below what must override a walk (AutoEat, KillAura...). */
-	public static final int INPUT_PRIORITY = 1000;
-	public static final int INVENTORY_PRIORITY = 1000;
+	/**
+	 * Input and inventory request priority: above ZenithProxy's idle and background movers (AntiAFK 5000, SpawnPatrol 6000,
+	 * its own pathfinder 7000), below what must be able to override a walk (Click 9000, AutoEat 11000, AutoArmor 12000,
+	 * AutoTotem 13000).
+	 */
+	public static final int INPUT_PRIORITY = 8000;
+	public static final int INVENTORY_PRIORITY = 8000;
 	/** Ticks run before ZenithProxy's input manager reads the tick's requests. */
 	private static final int TICK_PRIORITY = 0;
 	/** Cells a first plan searches at most, and how long it may take; a later plan's limit (the walk goes on meanwhile). */
@@ -98,6 +102,9 @@ public final class Walker {
 	private boolean asked;
 	private int joinTicks;
 	private String status = "idle";
+	/** The last ticks of the walk, one line each: what it did and why (for debugging). */
+	private final java.util.ArrayDeque<String> trace = new java.util.ArrayDeque<>();
+	private static final int TRACE_LINES = 200;
 
 	private record Trip(WalkPlanner.Goal goal, Options options, CompletableFuture<Result> future) {}
 
@@ -125,6 +132,7 @@ public final class Walker {
 		joinTicks = 0;
 		status = "walking";
 		LOG.info("Walker: walking to {}", describe(goal));
+		trace("start: walk to " + describe(goal));
 		return trip.future();
 	}
 
@@ -154,6 +162,16 @@ public final class Walker {
 		return points;
 	}
 
+	/** The last ticks of walking, oldest first: keys, look, body and step, one line a tick. */
+	public synchronized List<String> trace() {
+		return List.copyOf(trace);
+	}
+
+	private void trace(String line) {
+		trace.addLast(tick + " " + line);
+		while (trace.size() > TRACE_LINES) trace.removeFirst();
+	}
+
 	/** Stops the walk and the planner thread for good (plugin shutdown). */
 	public synchronized void shutdown() {
 		cancel();
@@ -163,6 +181,7 @@ public final class Walker {
 
 	private void finish(Outcome outcome, String message) {
 		if (trip == null) return;
+		trace("end: " + outcome + " " + message);
 		Trip done = trip;
 		trip = null;
 		controller = null;
@@ -238,7 +257,12 @@ public final class Walker {
 	private void accept(WalkEngine.Result result) {
 		WalkPlanner.Path path = result.path();
 		if (path.empty()) {
-			if (result.from() < 0) status = "no way: " + path.status();
+			// No way from where the bot stands: the path walked so far (a partial one that ended short) is dropped, so the
+			// stuck timer runs and the walk fails instead of re-planning from the end of it for ever. A later leg: walk on
+			if (result.from() < 0) {
+				status = "no way: " + path.status();
+				controller.clear();
+			}
 			return;
 		}
 		controller.accept(path, result.from());
@@ -321,6 +345,16 @@ public final class Walker {
 		keys.pressingForward(forward > 0).pressingBack(forward < 0).pressingLeft(strafe > 0).pressingRight(strafe < 0)
 			.jumping(in.jump()).sneaking(in.sneak()).sprinting(sprint);
 		INPUTS.submit(InputRequest.builder().owner(this).input(keys.build()).yaw(yaw).pitch(pitch).priority(INPUT_PRIORITY).build());
+		int i = controller.index();
+		trace(String.format(java.util.Locale.ROOT, "%s | f%d s%d%s%s%s yaw %.1f/%.1f%s | %s | step %d %s",
+			c.status(), forward, strafe, in.jump() ? " jump" : "", in.sneak() ? " sneak[" + controller.sneakWhy() + "]" : "", sprint ? " sprint" : "",
+			yaw, pitch, action != null ? " " + action.kind() + " " + action.pos().toShortString() : "", body,
+			i, i < controller.steps().size() ? describe(controller.steps().get(i)) : "-"));
+	}
+
+	private static String describe(WalkPlanner.Step s) {
+		return s.move() + " " + s.from().toShortString() + " -> " + s.to().toShortString() + String.format(java.util.Locale.ROOT, " feet %.2f", s.feet())
+			+ (s.crawl() ? " crawl" : "") + (s.breaks().isEmpty() ? "" : " breaks " + s.breaks()) + (s.place() != null ? " place " + s.place().toShortString() : "");
 	}
 
 	private void stopMoving() {
