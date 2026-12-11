@@ -7,8 +7,9 @@ Repo: https://github.com/Kelvinlby/map-artist (private).
 
 1. **Commit and push whenever possible.** After each coherent, building change (`./gradlew build` passes), commit and push to `origin/main` without asking.
 2. **Target ZenithProxy 26.3** (`mc=26.3.0` in `gradle.properties`). Use the 26.3.0 API only; check the JavaDocs at https://maven.2b2t.vc/javadoc/releases/com/zenith/ZenithProxy/26.3.0-SNAPSHOT or the ZenithProxy `26.3.0` branch, not older versions.
-3. **No ZenithProxy commands.** Do not register `Command`s. All control goes through the plugin's own HTTP web server, which binds to localhost by default.
+3. **No ZenithProxy commands.** Do not register `Command`s. All control goes through the plugin's own HTTP API, which binds to localhost by default.
 4. **Config lives in one file, read and written atomically.** It is loaded at launch, saved at shutdown, and saved immediately on every web UI edit.
+5. **The website is a separate program, not part of the plugin.** It lives in this repo under `website/` but is built, versioned and run on its own. The plugin never depends on website code and the website never depends on plugin classes; they share only the wire protocol (see "Website and agents").
 
 ## Architecture
 
@@ -43,6 +44,36 @@ src/main/resources/web/    static web UI, served from the jar
   - `GET /api/status`: returns runtime state.
 - New controls are added as `/api/...` routes in `WebServer` plus UI in `resources/web/`. After a change that affects a module, call `module.syncEnabledFromConfig()` or the module's own apply logic.
 - Gson comes from ZenithProxy's classpath. Do not shade it.
+
+## Website and agents
+
+Goal: one website controls many ZenithProxy instances at once and spreads map-art work across them in parallel. Each ZenithProxy running this plugin is an **agent**. The website is the **coordinator**: it is the only place that knows about more than one agent.
+
+```
+website/  (coordinator + UI, own build)  <──protocol──>  agent A (ZenithProxy + plugin)
+                                          <──protocol──>  agent B
+                                          <──protocol──>  agent C ...
+```
+
+### Split of responsibility
+
+- **Plugin (agent)**: knows only itself. Reports its state (connected server, position, dimension, health, inventory, current task and progress) and executes one task at a time it is given: walk, fetch materials, place a region, verify placed blocks against the target, report done or failed. It never plans work for other agents and keeps running its current task if the website goes away.
+- **Website (coordinator)**: holds the agent list, the map-art projects and the task queue. It converts an image into a block plan (colors from `doc/map-colors.md`), cuts the plan into tasks, assigns tasks to agents, tracks progress, and serves the UI.
+- **Protocol**: versioned JSON messages, defined in one place (`protocol/`, a spec document plus schemas) that both sides follow. Every message carries a protocol version; an agent and a website with different major versions refuse each other with a clear error. Changing the protocol means updating the spec, the plugin and the website in the same commit.
+
+### Scheduling (coordinator)
+
+- A project is cut into independent **tasks** that never overlap in space: one 128x128 map area per task by default, split further into strips for large or busy builds. Each task lists the blocks it needs.
+- Assignment is greedy and re-evaluated whenever an agent becomes idle, joins, leaves or a task finishes. Score each (agent, task) pair by: travel distance from the agent's position, materials already in its inventory, and the task's dependencies (e.g. support layers first). Two agents are never given tasks within interaction range of each other, so they do not collide or fight over the same blocks.
+- Tasks are **leases**: an agent holds a task while it keeps reporting progress. If an agent disconnects, dies or stops reporting past the lease timeout, the task goes back to the queue and resumes from the last verified progress (the agent re-checks placed blocks rather than trusting the old report).
+- Material supply is its own kind of task (fetch from a storage location), scheduled like build tasks so builders do not idle waiting for blocks.
+- Scheduling state (projects, tasks, assignments, progress) is persisted by the website so a website restart resumes work; agents keep their current task through the restart.
+
+### Open decisions (settle before implementing)
+
+- **Connection direction.** Preferred: each agent dials out to the website over a WebSocket with a per-agent token, so agents behind NAT or on other machines need no open port and the plugin keeps binding nothing public. Alternative: the website connects to each agent's HTTP API, which needs each agent reachable from the website.
+- **Website stack** (language, framework, storage) and how it is run/deployed.
+- **Fate of the in-jar UI** (`src/main/resources/web/`): today the plugin serves its own page. Either drop it once the website exists or keep it as a minimal single-agent status/debug page.
 
 ## Build / run
 
