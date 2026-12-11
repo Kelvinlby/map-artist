@@ -1,0 +1,414 @@
+package plugin.kelvinlby.mapartist.build.machine;
+
+import plugin.kelvinlby.mapartist.MapArtistPlugin;
+import plugin.kelvinlby.mapartist.build.Activity;
+import plugin.kelvinlby.mapartist.build.Activity.Status;
+import plugin.kelvinlby.mapartist.build.BuildContext;
+import plugin.kelvinlby.mapartist.build.BuildTask;
+import plugin.kelvinlby.mapartist.build.Cell;
+import plugin.kelvinlby.mapartist.build.TaskRecord;
+import plugin.kelvinlby.mapartist.build.TaskRecord.State;
+import plugin.kelvinlby.mapartist.build.edit.Audit;
+import plugin.kelvinlby.mapartist.build.edit.Collector;
+import plugin.kelvinlby.mapartist.build.edit.ColumnEditor;
+import plugin.kelvinlby.mapartist.build.io.Containers;
+import plugin.kelvinlby.mapartist.build.io.Inventory;
+import plugin.kelvinlby.mapartist.build.plan.BuildPlanner;
+import plugin.kelvinlby.mapartist.build.plan.ColumnEdit;
+import plugin.kelvinlby.mapartist.build.plan.Load;
+import plugin.kelvinlby.mapartist.build.plan.MapGeometry;
+import plugin.kelvinlby.mapartist.build.plan.Surface;
+import plugin.kelvinlby.mapartist.build.plan.Trip;
+import plugin.kelvinlby.mapartist.build.service.ServiceLayer;
+import plugin.kelvinlby.mapartist.navigate.Walker;
+import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
+
+import java.util.AbstractMap;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+
+import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
+
+/** The trip loop of BUILD (build-state-machine.md §5.2-§5.4): NEXT_TRIP .. AUDIT, then TO_LANE. */
+final class BuildPhase {
+	/** Supply look-ahead (§6.2): trips of demand checked at each RESTOCK. */
+	private static final int LOOK_AHEAD = 4;
+	/** AUDIT rounds per load before the machine moves on (Audit itself gives a column up after 3). */
+	private static final int MAX_AUDIT_ROUNDS = 6;
+	/** Depot needs handled at one SERVICE_STOP before the load goes on anyway (a need that never clears). */
+	private static final int MAX_DEPOT_NEEDS = 10;
+
+	private BuildPhase() {}
+
+	static void tick(Run r) {
+		switch (r.record.state) {
+			case NEXT_TRIP -> nextTrip(r);
+			case SERVICE_STOP -> serviceStop(r);
+			case RESTOCK -> restock(r);
+			case TO_BAND -> toBand(r);
+			case EDIT -> edit(r);
+			case COLLECT -> collect(r);
+			case AUDIT -> audit(r);
+			case TO_LANE -> toLane(r);
+			default -> { }
+		}
+	}
+
+	// ------------------------------------------------------------------ NEXT_TRIP
+
+	private static void nextTrip(Run r) {
+		TaskRecord rec = r.record;
+		BuildPlanner planner = r.planner();
+		List<Trip> trips = planner.trips();
+		if (rec.tripIndex >= trips.size()) {
+			r.go(State.FINAL_VERIFY);
+			return;
+		}
+		Trip trip = trips.get(rec.tripIndex);
+		BuildContext ctx = r.ctx();
+		r.clearTrip();
+		r.remainingDemand = planner.demand(trip.index(), trips.size() - trip.index());
+		r.req = planner.requirements(trip, ctx.world);
+		List<Integer> recycle = switch (rec.task.settings.recycle) {
+			case NONE -> List.of();
+			case ALL -> planner.dyingColumns(trip, ctx.world);
+			case SCARCE -> planner.scarce(trip, planner.dyingColumns(trip, ctx.world), ctx.world, stock(r));
+		};
+		r.loads = planner.loads(trip, r.req, recycle, ctx.world, Inventory.blocks());
+		LOG.info("MapArtist: trip {}/{} rows {}..{}: {} loads, {} recycled columns", trip.index() + 1, trips.size(),
+			trip.firstRow(), trip.lastRow(), r.loads.size(), recycle.size());
+		if (rec.holdRow >= 0 || r.loads.isEmpty()) {
+			// loads done before a resume (or nothing to edit): hold the trip's rows (again)
+			rec.holdRow = trip.firstRow();
+			r.go(State.TO_LANE);
+			return;
+		}
+		rec.loadIndex = Math.min(Math.max(0, rec.loadIndex), r.loads.size() - 1);
+		startLoad(r, r.loads.get(rec.loadIndex));
+	}
+
+	private static void startLoad(Run r, Load load) {
+		r.load = load;
+		r.pending = null;
+		r.audit = null;
+		r.auditRounds = 0;
+		r.editFailures = 0;
+		r.depotNeed = null;
+		r.depotHandled = 0;
+		r.go(State.SERVICE_STOP);
+	}
+
+	/** Known stock per item: last seen chest contents plus what is carried (for recycling and the surplus test). */
+	static Map<String, Integer> stock(Run r) {
+		Map<String, Integer> out = new HashMap<>(r.chestStock);
+		Inventory.blocks().forEach((k, v) -> out.merge(k, v, Integer::sum));
+		return out;
+	}
+
+	// ------------------------------------------------------------------ SERVICE_STOP
+
+	private static void serviceStop(Run r) {
+		ServiceLayer services = r.services();
+		if (r.stage == 0) {
+			services.planAhead(minesEstimate(r, r.load), metersEstimate(r, r.load));
+			r.depotHandled = 0;
+			r.stage = 1;
+		}
+		if (r.activity() == null) {
+			r.depotNeed = r.depotHandled < MAX_DEPOT_NEEDS ? services.due(ServiceLayer.At.DEPOT) : null;
+			if (r.depotNeed == null) {
+				r.go(State.RESTOCK);
+				return;
+			}
+			r.depotHandled++;
+		}
+		Status s = r.drive("depot-" + r.depotNeed.kind(), () -> services.handle(r.depotNeed));
+		if (s == Status.FAILED) {
+			Activity a = r.finished;
+			if (a.missingItem() != null) r.pause("supply: " + a.missingItem(), a.missingItem());
+			else r.pause(r.depotNeed.kind() + ": " + a.failure(), null);
+		}
+	}
+
+	private static int minesEstimate(Run r, Load load) {
+		if (load == null) return 0;
+		int n = 0;
+		for (ColumnEdit e : load.edits()) {
+			Surface s = r.ctx().world.at(MapGeometry.px(e.key()), MapGeometry.py(e.key()));
+			if (s == null) continue;
+			int want = e.dead() ? 1 : e.want().level();
+			n += Math.max(0, s.level() - want);
+			if (!e.dead() && s.level() >= want && !e.want().any() && s.color() != e.want().color()) n++;
+		}
+		return n;
+	}
+
+	private static double metersEstimate(Run r, Load load) {
+		if (load == null) return 0;
+		Cell cell = r.record.task.cell();
+		double dx = cell.blockX(load.approachPx()) - Game.x(), dz = cell.blockZ(load.approachPy()) - Game.z();
+		return 2 * Math.sqrt(dx * dx + dz * dz) + 2 * load.edits().size();
+	}
+
+	// ------------------------------------------------------------------ RESTOCK
+
+	/**
+	 * Deposit everything but the load's colors and one stack each of filler and dirt (the planner's withdrawal assumes
+	 * that), by type into the restock chests (dump chest for items without one); withdraw the load's items; ask for
+	 * supply when the next trips' demand is above the known stock.
+	 */
+	private static void restock(Run r) {
+		BuildTask t = r.record.task;
+		switch (r.stage) {
+			case 0 -> {
+				Set<String> keep = loadItems(r);
+				Map<BlockPos, Map<String, Integer>> byChest = new LinkedHashMap<>();
+				for (Map.Entry<String, Integer> e : Inventory.blocks().entrySet()) {
+					String item = e.getKey();
+					int carried = e.getValue(), keepN;
+					if (keep.contains(item)) keepN = Integer.MAX_VALUE;
+					else if (item.equals(t.filler) || item.equals(BuildPlanner.DIRT)) keepN = BuildPlanner.STACK;
+					else keepN = 0;
+					if (carried <= keepN) continue;
+					BlockPos chest = t.restockChests.getOrDefault(item, t.dumpChest);
+					byChest.computeIfAbsent(chest, c -> new LinkedHashMap<>()).put(item, carried - keepN);
+				}
+				r.transfers = new ArrayList<>(byChest.entrySet());
+				r.transferIndex = 0;
+				r.stage = 1;
+			}
+			case 1 -> {
+				if (r.transferIndex >= r.transfers.size()) {
+					r.stage = 2;
+					return;
+				}
+				var tr = r.transfers.get(r.transferIndex);
+				Status s = r.drive("deposit-" + r.transferIndex, () -> Containers.deposit(tr.getKey(), tr.getValue()));
+				if (s == Status.RUNNING) return;
+				if (s == Status.DONE) {
+					PreparePhase.recordContents(r, tr.getKey(), ((Containers.Result) r.finished).contents());
+				} else if (!tr.getKey().equals(t.dumpChest)) {
+					r.warn("restock chest full: depositing into the dump chest", Map.of("chest", tr.getKey().toString(), "items", tr.getValue()));
+					r.transfers.add(new AbstractMap.SimpleEntry<>(t.dumpChest, tr.getValue()));
+				} else {
+					r.warn("dump chest full: keeping the items", tr.getValue());
+				}
+				r.transferIndex++;
+			}
+			case 2 -> {
+				Map<String, Integer> want = new LinkedHashMap<>(r.load.withdraw());
+				r.extraWithdraw.forEach((k, v) -> want.merge(k, v, Integer::sum));
+				Map<BlockPos, Map<String, Integer>> byChest = new LinkedHashMap<>();
+				for (Map.Entry<String, Integer> e : want.entrySet()) {
+					int need = e.getValue() - Inventory.count(e.getKey());
+					if (need <= 0) continue;
+					BlockPos chest = t.restockChests.get(e.getKey());
+					if (chest == null) {
+						r.warn("no restock chest for a needed item", Map.of("item", e.getKey()));
+						continue;
+					}
+					byChest.computeIfAbsent(chest, c -> new LinkedHashMap<>()).put(e.getKey(), need);
+				}
+				r.transfers = new ArrayList<>(byChest.entrySet());
+				r.transferIndex = 0;
+				r.stage = 3;
+			}
+			case 3 -> {
+				if (r.transferIndex >= r.transfers.size()) {
+					r.extraWithdraw.clear();
+					r.stage = 4;
+					return;
+				}
+				var tr = r.transfers.get(r.transferIndex);
+				Status s = r.drive("withdraw-" + r.transferIndex, () -> Containers.withdraw(tr.getKey(), tr.getValue()));
+				if (s == Status.RUNNING) return;
+				Activity a = r.finished;
+				if (a instanceof Containers.Result res) PreparePhase.recordContents(r, tr.getKey(), res.contents());
+				if (s == Status.FAILED) {
+					String missing = a.missingItem();
+					if (missing != null && r.load.withdraw().getOrDefault(missing, 0) > 0) {
+						// this load needs it (§6.2 restock chest empty): wait for supply
+						r.pause("supply: " + missing, missing);
+						return;
+					}
+					r.warn("withdraw failed: " + a.failure(), tr.getValue());
+				}
+				r.transferIndex++;
+			}
+			default -> {
+				Map<String, Integer> soon = r.planner().demand(r.record.tripIndex, LOOK_AHEAD);
+				Map<String, Integer> shortfall = new LinkedHashMap<>();
+				for (Map.Entry<String, Integer> e : soon.entrySet()) {
+					Integer inChest = r.chestStock.get(e.getKey());
+					if (inChest == null) continue; // unknown stock: no request on a guess
+					int have = inChest + Inventory.count(e.getKey());
+					if (have < e.getValue()) shortfall.put(e.getKey(), e.getValue() - have + BuildPlanner.STACK);
+				}
+				if (!shortfall.isEmpty() && !shortfall.keySet().equals(r.lastSupply.keySet())) r.ctx().reporter.supply(shortfall);
+				r.lastSupply = shortfall;
+				r.go(State.TO_BAND);
+			}
+		}
+	}
+
+	/** Items the current load places: its withdrawal and its colors. */
+	private static Set<String> loadItems(Run r) {
+		Set<String> out = new HashSet<>(r.load.withdraw().keySet());
+		for (ColumnEdit e : r.load.edits())
+			if (!e.dead() && !e.want().any()) {
+				String item = r.record.task.palette.get(e.want().color());
+				if (item != null) out.add(item);
+			}
+		out.addAll(r.extraWithdraw.keySet());
+		return out;
+	}
+
+	// ------------------------------------------------------------------ TO_BAND, EDIT, COLLECT, AUDIT
+
+	private static void toBand(Run r) {
+		Cell cell = r.record.task.cell();
+		Load load = r.load;
+		Walker.Options options = r.walkFails == 0 ? WalkStep.HOLD : WalkStep.MINE;
+		Status s = r.drive("to-band", () -> new WalkStep(MapArtistPlugin.WALKER, cell.blockX(load.approachPx()), null,
+			cell.blockZ(load.approachPy()), options));
+		if (s == Status.DONE) {
+			r.walkFails = 0;
+			r.go(State.EDIT);
+		} else if (s == Status.FAILED && ++r.walkFails >= 3) {
+			r.walkFails = 0;
+			r.pause("cannot reach the band: " + r.finished.failure(), null);
+		}
+	}
+
+	private static void edit(Run r) {
+		if (r.pending == null) r.pending = r.load.edits();
+		ServiceLayer services = r.services();
+		if (r.atSafePoint()) {
+			var need = services.due(ServiceLayer.At.EDIT_GAP);
+			if (need != null) {
+				r.abortActivity(); // keeps the editor's remaining columns in r.pending
+				r.serviceReentry = need.inPlace() ? State.EDIT : State.TO_BAND;
+				r.service = services.handle(need);
+				return;
+			}
+		}
+		List<ColumnEdit> edits = r.pending;
+		Status s = r.drive("edit", () -> new ColumnEditor(r.ctx(), edits).surplus(surplus(r)));
+		if (s == Status.DONE) {
+			r.pending = null;
+			r.go(State.COLLECT);
+		} else if (s == Status.FAILED) {
+			Activity a = r.finished;
+			if (a instanceof ColumnEditor ed) r.pending = ed.remaining();
+			if (a.missingItem() != null) {
+				r.extraWithdraw.merge(a.missingItem(), BuildPlanner.STACK, Integer::sum);
+				r.go(State.SERVICE_STOP); // back to the depot, then the rest of the load
+			} else if (a.failure() != null && a.failure().contains("inventory full")) {
+				r.go(State.SERVICE_STOP);
+			} else if (++r.editFailures < 3) {
+				r.go(State.TO_BAND);
+			} else {
+				r.pause("edit: " + a.failure(), null);
+			}
+		}
+	}
+
+	/** §5.3: a color may be buried as a support only when chest plus carried stock is above its remaining demand plus a stack. */
+	private static Predicate<String> surplus(Run r) {
+		Map<String, Integer> demand = r.remainingDemand == null ? Map.of() : r.remainingDemand;
+		return item -> {
+			Integer inChest = r.chestStock.get(item);
+			int have = (inChest == null ? 0 : inChest) + Inventory.count(item);
+			return have > demand.getOrDefault(item, 0) + BuildPlanner.STACK;
+		};
+	}
+
+	private static void collect(Run r) {
+		Cell cell = r.record.task.cell();
+		int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+		for (ColumnEdit e : r.load.edits()) {
+			int x = cell.blockX(MapGeometry.px(e.key())), z = cell.blockZ(MapGeometry.py(e.key()));
+			minX = Math.min(minX, x);
+			maxX = Math.max(maxX, x);
+			minZ = Math.min(minZ, z);
+			maxZ = Math.max(maxZ, z);
+		}
+		if (minX > maxX) {
+			r.go(State.AUDIT);
+			return;
+		}
+		BlockPos min = new BlockPos(minX, cell.groundY() - 1, minZ), max = new BlockPos(maxX, cell.groundY() + 3, maxZ);
+		Set<String> wanted = new HashSet<>(r.remainingDemand == null ? Set.of() : r.remainingDemand.keySet());
+		wanted.add(r.record.task.filler);
+		wanted.add(BuildPlanner.DIRT);
+		Status s = r.drive("collect", () -> new Collector(r.ctx(), min, max, wanted));
+		if (s == Status.FAILED) r.warn("collect: " + r.finished.failure(), null);
+		if (s != Status.RUNNING) {
+			r.auditRounds = 0;
+			r.go(State.AUDIT);
+		}
+	}
+
+	private static void audit(Run r) {
+		if (r.audit == null) r.audit = new Audit(r.ctx());
+		List<ColumnEdit> bad = r.audit.mismatches(r.load.edits());
+		if (bad.isEmpty()) {
+			loadDone(r);
+		} else if (++r.auditRounds > MAX_AUDIT_ROUNDS) {
+			r.warn("audit left columns wrong; VERIFY will catch their pixels", Map.of("columns", bad.size()));
+			loadDone(r);
+		} else {
+			r.pending = bad;
+			r.go(State.EDIT);
+		}
+	}
+
+	private static void loadDone(Run r) {
+		TaskRecord rec = r.record;
+		rec.counters.loads++;
+		Trip trip = r.trip();
+		if (r.fixing || r.load.index() < 0) {
+			r.fixing = false;
+			rec.holdRow = trip.firstRow();
+			r.go(State.TO_LANE);
+			return;
+		}
+		rec.loadIndex++;
+		if (r.loads != null && rec.loadIndex < r.loads.size()) {
+			startLoad(r, r.loads.get(rec.loadIndex));
+		} else {
+			rec.holdRow = trip.firstRow();
+			r.go(State.TO_LANE);
+		}
+	}
+
+	// ------------------------------------------------------------------ TO_LANE
+
+	private static void toLane(Run r) {
+		TaskRecord rec = r.record;
+		Trip trip = r.trip();
+		if (trip == null) {
+			r.go(State.NEXT_TRIP);
+			return;
+		}
+		if (rec.holdRow < trip.firstRow() || rec.holdRow > trip.lastRow()) rec.holdRow = trip.firstRow();
+		Game.deselectMap(r.machine);
+		Cell cell = rec.task.cell();
+		int row = rec.holdRow;
+		Walker.Options options = r.walkFails == 0 ? WalkStep.HOLD : WalkStep.MINE;
+		Status s = r.drive("to-lane-" + row, () -> new WalkStep(MapArtistPlugin.WALKER, cell.centerX(), null, cell.blockZ(row), options));
+		if (s == Status.DONE) {
+			r.walkFails = 0;
+			r.go(State.HOLD);
+		} else if (s == Status.FAILED && ++r.walkFails >= 3) {
+			r.walkFails = 0;
+			r.pause("cannot reach the lane: " + r.finished.failure(), null);
+		}
+	}
+}

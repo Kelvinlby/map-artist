@@ -1,0 +1,325 @@
+package plugin.kelvinlby.mapartist.build.machine;
+
+import plugin.kelvinlby.mapartist.MapArtistPlugin;
+import plugin.kelvinlby.mapartist.build.Activity;
+import plugin.kelvinlby.mapartist.build.Activity.Status;
+import plugin.kelvinlby.mapartist.build.BuildTask;
+import plugin.kelvinlby.mapartist.build.Cell;
+import plugin.kelvinlby.mapartist.build.TaskRecord;
+import plugin.kelvinlby.mapartist.build.TaskRecord.State;
+import plugin.kelvinlby.mapartist.build.control.ControlLock;
+import plugin.kelvinlby.mapartist.build.control.ModuleGuard;
+import plugin.kelvinlby.mapartist.build.io.Containers;
+import plugin.kelvinlby.mapartist.build.io.Inventory;
+import plugin.kelvinlby.mapartist.build.io.MapView;
+import plugin.kelvinlby.mapartist.build.io.WorldView;
+import plugin.kelvinlby.mapartist.build.plan.BuildPlanner;
+import plugin.kelvinlby.mapartist.build.plan.Trip;
+import plugin.kelvinlby.mapartist.navigate.Walker;
+import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
+
+import java.util.AbstractMap;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
+
+/** VALIDATE and PREPARE (build-state-machine.md §1, §4.1): LOCK_CONTROL .. CREATE_MAP. Every step is idempotent. */
+final class PreparePhase {
+	static final String MAP = "minecraft:map", GLASS_PANE = "minecraft:glass_pane", TOTEM = "minecraft:totem_of_undying";
+
+	private PreparePhase() {}
+
+	static void tick(Run r) {
+		switch (r.record.state) {
+			case VALIDATE -> validate(r);
+			case LOCK_CONTROL -> lockControl(r);
+			case GUARD_MODULES -> {
+				r.record.savedModules = ModuleGuard.apply(r.record.savedModules);
+				r.go(State.DUMP_INVENTORY);
+			}
+			case DUMP_INVENTORY -> kit(r, "dump", () -> r.services().dumpInventory(), State.EQUIP, true);
+			case EQUIP -> kit(r, "equip", () -> r.services().equip(), State.FETCH_MAP, false);
+			case FETCH_MAP -> fetchMap(r);
+			case PLAN -> plan(r);
+			case CREATE_MAP -> createMap(r);
+			default -> { }
+		}
+	}
+
+	// ------------------------------------------------------------------ VALIDATE
+
+	private static void validate(Run r) {
+		BuildTask t = r.record.task;
+		List<String> problems = check(t);
+		if (!problems.isEmpty()) {
+			r.fail("invalid task: " + String.join("; ", problems));
+			return;
+		}
+		if (!Game.overworld()) {
+			r.fail("the bot is not in the overworld");
+			return;
+		}
+		try {
+			r.planner();
+		} catch (IllegalArgumentException e) {
+			r.fail("invalid blueprint: " + e.getMessage());
+			return;
+		}
+		if (t.spawnPoint != null && t.dumpChest != null && dist(t.spawnPoint, t.dumpChest) > 50)
+			r.warn("spawn point is far from the stations: a death can lose the map", Map.of("distance", (int) dist(t.spawnPoint, t.dumpChest)));
+		r.go(State.LOCK_CONTROL);
+	}
+
+	/** The §1 input checks; empty when fine. */
+	static List<String> check(BuildTask t) {
+		List<String> p = new ArrayList<>();
+		byte[] bp;
+		try {
+			bp = t.blueprintBytes();
+		} catch (IllegalArgumentException e) {
+			p.add(e.getMessage());
+			return p;
+		}
+		p.addAll(BuildPlanner.validate(bp, t.palette));
+		for (Map.Entry<Integer, String> e : t.palette.entrySet()) {
+			Integer mc = WorldView.mapColor(e.getValue());
+			if (mc == null || mc.intValue() != e.getKey()) p.add("palette " + e.getKey() + " -> " + e.getValue() + " gives color " + mc);
+		}
+		Integer fc = WorldView.mapColor(t.filler);
+		if (fc == null || fc == 0) p.add("filler " + t.filler + " has no map color");
+		Set<String> needChest = new LinkedHashSet<>(t.palette.values());
+		needChest.add(t.filler);
+		needChest.add(MAP);
+		needChest.add(GLASS_PANE);
+		for (String item : needChest) if (t.restockChests.get(item) == null) p.add("no restock chest for " + item);
+		if (t.dumpChest == null) p.add("dumpChest missing");
+		if (t.foodChest == null) p.add("foodChest missing");
+		if (t.productChest == null) p.add("productChest missing");
+		if (t.cartographyTable == null) p.add("cartographyTable missing");
+		if (t.settings.shulkers != 0) p.add("settings.shulkers is not implemented: must be 0");
+		Cell cell = t.cell();
+		Map<String, BlockPos> stations = new LinkedHashMap<>();
+		t.restockChests.forEach((item, pos) -> stations.put("restock chest " + item, pos));
+		stations.put("dumpChest", t.dumpChest);
+		stations.put("foodChest", t.foodChest);
+		stations.put("productChest", t.productChest);
+		stations.put("cartographyTable", t.cartographyTable);
+		stations.put("xpBath", t.xpBath);
+		for (Map.Entry<String, BlockPos> e : stations.entrySet()) {
+			BlockPos pos = e.getValue();
+			if (pos == null) continue;
+			if (cell.sampled(pos.getX(), pos.getZ())) p.add(e.getKey() + " is inside the sampled area");
+			else if (pos.getX() == cell.centerX() && cell.pixelY(pos.getZ()) >= -1 && cell.pixelY(pos.getZ()) < 256)
+				p.add(e.getKey() + " is on the lane");
+		}
+		return p;
+	}
+
+	private static double dist(BlockPos a, BlockPos b) {
+		double dx = a.getX() - b.getX(), dz = a.getZ() - b.getZ();
+		return Math.sqrt(dx * dx + dz * dz);
+	}
+
+	// ------------------------------------------------------------------ PREPARE
+
+	private static void lockControl(Run r) {
+		if (r.stage == 0) {
+			ControlLock.lock(r.record.task.taskId);
+			r.record.controlLocked = true;
+			r.save();
+			r.stage = 1;
+		}
+		if (ControlLock.noController()) r.go(State.GUARD_MODULES);
+		else if (r.stageTicks == 200) LOG.warn("MapArtist: a controller is still connected 10 s after the lock");
+	}
+
+	/** DUMP_INVENTORY / EQUIP: run the service layer's activity. */
+	private static void kit(Run r, String key, java.util.function.Supplier<Activity> make, State next, boolean failOnError) {
+		Status s = r.drive(key, make);
+		if (s == Status.DONE) r.go(next);
+		else if (s == Status.FAILED) {
+			Activity a = r.finished;
+			if (a.missingItem() != null) r.pause("supply: " + a.missingItem(), a.missingItem());
+			else if (failOnError) r.fail(key + ": " + a.failure());
+			else r.fail(key + ": " + a.failure());
+		}
+	}
+
+	private static void fetchMap(Run r) {
+		if (r.record.mapId != null || Game.emptyMaps(Inventory.MAP) > 0) {
+			r.go(State.PLAN);
+			return;
+		}
+		BlockPos chest = r.record.task.restockChests.get(MAP);
+		Status s = r.drive("fetch-map", () -> Containers.take(chest, MAP::equals, slot -> 0, 1, Inventory.MAP));
+		if (s == Status.DONE) {
+			if (Game.emptyMaps(Inventory.MAP) > 0) r.go(State.PLAN);
+			else r.pause("supply: " + MAP, MAP);
+		} else if (s == Status.FAILED) {
+			Activity a = r.finished;
+			if (a.missingItem() != null) r.pause("supply: " + a.missingItem(), a.missingItem());
+			else r.pause("fetch map: " + a.failure(), null);
+		}
+	}
+
+	/** PLAN: the planner, then the up-front stock check against the restock chests (peeks) and supply requests. */
+	private static void plan(Run r) {
+		BuildPlanner planner = r.planner();
+		BuildTask t = r.record.task;
+		switch (r.stage) {
+			case 0 -> {
+				Set<BlockPos> chests = new LinkedHashSet<>();
+				for (String item : planner.peakStock().keySet()) if (t.restockChests.get(item) != null) chests.add(t.restockChests.get(item));
+				if (t.restockChests.get(t.filler) != null) chests.add(t.restockChests.get(t.filler));
+				chests.add(t.dumpChest);
+				r.transfers = new ArrayList<>();
+				for (BlockPos c : chests) r.transfers.add(new AbstractMap.SimpleEntry<>(c, Map.of()));
+				r.transferIndex = 0;
+				r.stage = 1;
+			}
+			case 1 -> {
+				if (r.transferIndex >= r.transfers.size()) {
+					r.stage = 2;
+					return;
+				}
+				BlockPos chest = r.transfers.get(r.transferIndex).getKey();
+				Status s = r.drive("peek-" + r.transferIndex, () -> Containers.peek(chest));
+				if (s == Status.RUNNING) return;
+				if (s == Status.DONE) recordContents(r, chest, ((Containers.Result) r.finished).contents());
+				else r.warn("could not read a chest at PLAN", Map.of("chest", chest.toString(), "why", String.valueOf(r.finished.failure())));
+				r.transferIndex++;
+			}
+			default -> {
+				Map<String, Integer> shortfall = new LinkedHashMap<>();
+				Map<String, Integer> carried = Inventory.blocks();
+				for (Map.Entry<String, Integer> e : planner.peakStock().entrySet()) {
+					Integer inChest = r.chestStock.get(e.getKey());
+					if (inChest == null) continue;
+					int have = inChest + carried.getOrDefault(e.getKey(), 0);
+					if (have < e.getValue()) shortfall.put(e.getKey(), e.getValue() - have + 32);
+				}
+				if (r.dumpTotems >= 0 && r.dumpTotems + (Inventory.totemInOffhand() ? 1 : 0) < 2) shortfall.put(TOTEM, 2);
+				if (r.dumpPickaxes >= 0 && r.dumpPickaxes + (Inventory.toolDurability() >= 0 ? 1 : 0) < 2)
+					shortfall.put("minecraft:diamond_pickaxe", 1);
+				if (!shortfall.isEmpty()) {
+					r.ctx().reporter.supply(shortfall);
+					r.lastSupply = shortfall;
+				}
+				r.go(State.CREATE_MAP);
+			}
+		}
+	}
+
+	/** Contents of a chest just read: the restock items it holds go into chestStock; the dump chest's tools and totems are counted. */
+	static void recordContents(Run r, BlockPos chest, Map<String, Integer> contents) {
+		if (contents == null) return;
+		BuildTask t = r.record.task;
+		t.restockChests.forEach((item, pos) -> {
+			if (pos.equals(chest)) r.chestStock.put(item, contents.getOrDefault(item, 0));
+		});
+		if (chest.equals(t.dumpChest)) {
+			r.dumpTotems = contents.getOrDefault(TOTEM, 0);
+			int picks = 0;
+			for (Map.Entry<String, Integer> e : contents.entrySet()) if (e.getKey().endsWith("_pickaxe")) picks += e.getValue();
+			r.dumpPickaxes = picks;
+		}
+	}
+
+	/**
+	 * CREATE_MAP: on the lane's first standing block inside the cell, select hotbar 8 holding exactly one empty map, use
+	 * it, deselect at once, record the new map id and wait for its data.
+	 */
+	private static void createMap(Run r) {
+		TaskRecord rec = r.record;
+		Cell cell = rec.task.cell();
+		if (rec.mapId != null && r.stage < 4) r.stage = 4;
+		switch (r.stage) {
+			case 0 -> {
+				List<Trip> trips = r.planner().trips();
+				int k0 = Math.max(0, Math.min(127, trips.isEmpty() ? 0 : trips.get(0).firstRow()));
+				Status s = r.drive("create-walk", () -> new WalkStep(MapArtistPlugin.WALKER, cell.centerX(), null, cell.blockZ(k0), WalkStep.HOLD));
+				if (s == Status.DONE) {
+					r.walkFails = 0;
+					r.stage = 1;
+				} else if (s == Status.FAILED && ++r.walkFails >= 3) {
+					r.walkFails = 0;
+					r.pause("cannot reach the lane: " + r.finished.failure(), null);
+				}
+			}
+			case 1 -> {
+				int x = (int) Math.floor(Game.x()), z = (int) Math.floor(Game.z());
+				if (!Game.overworld() || !cell.inside(x, z) || Game.teleportPending()) {
+					// the map would bind to another cell
+					LOG.warn("MapArtist: not inside the cell for CREATE_MAP ({}, {}), walking again", x, z);
+					r.stage = 0;
+					return;
+				}
+				int inHotbar = Game.emptyMaps(Inventory.MAP), total = Inventory.count(MAP);
+				if (inHotbar == 0) {
+					r.go(State.FETCH_MAP);
+					return;
+				}
+				if (total > 1) {
+					BlockPos chest = rec.task.restockChests.get(MAP);
+					Status s = r.drive("create-extra", () -> Containers.deposit(chest, Map.of(MAP, total - 1)));
+					if (s == Status.FAILED) r.pause("cannot put back extra empty maps: " + r.finished.failure(), null);
+					else if (s == Status.DONE) r.stage = 0; // walked away: back to the lane
+					return;
+				}
+				r.stage = 2;
+				r.stageTicks = 0;
+			}
+			case 2 -> {
+				r.createMapUse = true;
+				Game.select(r.machine, 8, Walker.INVENTORY_PRIORITY);
+				if (Game.selected() == 8) {
+					Game.useHeldItem(r.machine);
+					r.stage = 3;
+					r.stageTicks = 0;
+				} else if (r.stageTicks > 100) {
+					r.createMapUse = false;
+					r.pause("could not select the map", null);
+				}
+			}
+			case 3 -> {
+				Integer id = MapView.mapIdIn(Inventory.MAP);
+				if (id != null) {
+					r.createMapUse = false;
+					Game.deselectMap(r.machine);
+					rec.mapId = id;
+					rec.tripIndex = 0;
+					rec.loadIndex = 0;
+					rec.holdRow = -1;
+					rec.verifiedTrips.clear();
+					r.save();
+					LOG.info("MapArtist: created map {}", id);
+					r.stage = 4;
+					r.stageTicks = 0;
+					return;
+				}
+				if (r.stageTicks % 20 == 0 && Game.selected() == 8) Game.useHeldItem(r.machine);
+				if (r.stageTicks > 100) {
+					r.createMapUse = false;
+					Game.deselectMap(r.machine);
+					r.pause("using the empty map gave no filled map", null);
+				}
+			}
+			default -> {
+				Game.deselectMap(r.machine);
+				if (MapView.complete(rec.mapId)) {
+					r.clearTrip();
+					r.go(State.NEXT_TRIP);
+				} else if (r.stageTicks > 400) {
+					r.warn("no complete map data 20 s after CREATE_MAP; continuing", Map.of("mapId", rec.mapId));
+					r.clearTrip();
+					r.go(State.NEXT_TRIP);
+				}
+			}
+		}
+	}
+}

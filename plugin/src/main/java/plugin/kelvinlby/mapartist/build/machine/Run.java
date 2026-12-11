@@ -1,0 +1,264 @@
+package plugin.kelvinlby.mapartist.build.machine;
+
+import plugin.kelvinlby.mapartist.MapArtistPlugin;
+import plugin.kelvinlby.mapartist.build.Activity;
+import plugin.kelvinlby.mapartist.build.BuildContext;
+import plugin.kelvinlby.mapartist.build.TaskRecord;
+import plugin.kelvinlby.mapartist.build.TaskRecord.State;
+import plugin.kelvinlby.mapartist.build.edit.Audit;
+import plugin.kelvinlby.mapartist.build.io.WorldView;
+import plugin.kelvinlby.mapartist.build.plan.BuildPlanner;
+import plugin.kelvinlby.mapartist.build.plan.ColumnEdit;
+import plugin.kelvinlby.mapartist.build.plan.ColumnReq;
+import plugin.kelvinlby.mapartist.build.plan.Load;
+import plugin.kelvinlby.mapartist.build.plan.Trip;
+import plugin.kelvinlby.mapartist.build.service.ServiceLayer;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
+import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
+
+/**
+ * One task's runtime: the persisted {@link TaskRecord} plus everything recomputed after a restart (context, planner,
+ * the trip's loads, the activity under way). Only touched on the tick thread or under the machine's lock.
+ */
+final class Run {
+	final BuildMachine machine;
+	final TaskRecord record;
+
+	private BuildContext ctx;
+	private ServiceLayer services;
+	private boolean servicesStarted;
+
+	/** The step under way in the current state, and its key (a different key aborts it). */
+	private Activity activity;
+	private String activityKey;
+	/** The step that finished on the last {@link #drive} call (to read its result). */
+	Activity finished;
+
+	/** A service need being handled as an interrupt, and the state to go back to afterwards. */
+	Activity service;
+	State serviceReentry;
+
+	/** Sub-step of the current state, reset on every state change; ticks spent in it. */
+	int stage;
+	long stageTicks;
+	long ticks;
+
+	// pause / resume
+	boolean resuming;
+	int resumeStage;
+	long resumeTicks;
+	long pausedAtMs;
+	/** Ticks since the client came online (0 = not yet ticked since the join). */
+	long onlineTicks;
+
+	// trip scope (recomputed at NEXT_TRIP / resume)
+	Map<Integer, ColumnReq> req;
+	List<Load> loads;
+	/** The load being worked: one of {@link #loads}, or a VERIFY fix load. */
+	Load load;
+	/** Columns of the load not edited yet (an interrupted editor's remaining ones, or AUDIT's mismatches). */
+	List<ColumnEdit> pending;
+	Audit audit;
+	int auditRounds, editFailures, verifyRounds;
+	/** VERIFY sent the bot back to fix band columns: after that load, hold the trip again. */
+	boolean fixing;
+	/** Extra items to withdraw at the next RESTOCK (an edit ran out of them). */
+	final Map<String, Integer> extraWithdraw = new HashMap<>();
+	/** Last known restock chest contents, item id -> count (from peeks and transfers). */
+	final Map<String, Integer> chestStock = new HashMap<>();
+	/** Supply last requested (to avoid repeating the same request every load). */
+	Map<String, Integer> lastSupply = Map.of();
+
+	// ending
+	/** Outcome to report once RESTORE is done: DONE, FAILED or CANCELLED, and why. */
+	State outcome = State.DONE;
+	String outcomeReason;
+	boolean cancelRequested;
+	/** For a cancel: the unlocked map still has to go to the product chest. */
+	boolean cancelDeliver;
+
+	/** Last health seen (damage detection in HOLD). */
+	float lastHealth = -1;
+	int pixelsVerified = -1;
+
+	// per-state scratch (reset where the state starts)
+	/** CREATE_MAP: the one allowed selection of hotbar 8 outside HOLD is under way. */
+	boolean createMapUse;
+	/** RESTOCK / PLAN: container transfers to make in order, and the next one. */
+	List<Map.Entry<plugin.kelvinlby.mapartist.navigate.geom.BlockPos, Map<String, Integer>>> transfers;
+	int transferIndex;
+	/** SERVICE_STOP: the need being handled, and how many were handled in this stop. */
+	plugin.kelvinlby.mapartist.build.service.Need depotNeed;
+	int depotHandled;
+	/** Remaining demand from this trip on (surplus test, recycling), per trip. */
+	Map<String, Integer> remainingDemand;
+	/** HOLD: server ticks counted with the map selected, and the server time at the last counted tick. */
+	double holdCount, holdPrevTime;
+	boolean holdPrevSelected;
+	/** Ticks the map has been missing from the inventory (I2), and failed walks in a row. */
+	int mapMissingTicks, walkFails;
+	/** RESTORE: sub-step (0 return kit, 1 modules, 2 control lock). */
+	int restoreStage;
+	boolean outcomeEmitted;
+	/** PLAN: tools and totems seen in the dump chest. */
+	int dumpTotems = -1, dumpPickaxes = -1;
+
+	Run(BuildMachine machine, TaskRecord record) {
+		this.machine = machine;
+		this.record = record;
+	}
+
+	// context and parts (created on first use: the parts may not be available yet)
+
+	BuildContext ctx() {
+		if (ctx == null) {
+			ctx = new BuildContext(record, machine.store(), MapArtistPlugin.WALKER, new WorldView(record.task.cell()), machine.clock(),
+				(kind, reason, detail) -> machine.emit(this, kind, reason, detail));
+		}
+		return ctx;
+	}
+
+	BuildPlanner planner() {
+		BuildContext c = ctx();
+		if (c.planner == null) {
+			c.planner = new BuildPlanner(record.task.blueprintBytes(), record.task.palette, record.task.filler);
+			pixelsVerified = -1;
+		}
+		return c.planner;
+	}
+
+	boolean hasPlanner() {
+		return ctx != null && ctx.planner != null;
+	}
+
+	ServiceLayer services() {
+		if (services == null) services = new ServiceLayer(ctx());
+		if (!servicesStarted) {
+			services.start();
+			servicesStarted = true;
+		}
+		return services;
+	}
+
+	void stopServices() {
+		if (services != null && servicesStarted) {
+			servicesStarted = false;
+			try {
+				services.stop();
+			} catch (RuntimeException e) {
+				LOG.warn("MapArtist: ServiceLayer.stop failed", e);
+			}
+		}
+	}
+
+	Trip trip() {
+		List<Trip> trips = planner().trips();
+		return record.tripIndex < trips.size() ? trips.get(record.tripIndex) : null;
+	}
+
+	// activities
+
+	/**
+	 * Ticks the activity {@code key}, creating it with {@code factory} when it is not the one under way. On DONE or
+	 * FAILED it is kept in {@link #finished} and the next call with the same key starts a new one.
+	 */
+	Activity.Status drive(String key, Supplier<Activity> factory) {
+		if (activity == null || !key.equals(activityKey)) {
+			abortActivity();
+			activity = factory.get();
+			activityKey = key;
+		}
+		Activity a = activity;
+		Activity.Status s = a.tick();
+		if (s != Activity.Status.RUNNING) {
+			finished = a;
+			activity = null;
+			activityKey = null;
+			if (s == Activity.Status.FAILED) LOG.info("MapArtist: {} failed: {}", key, a.failure());
+		}
+		return s;
+	}
+
+	Activity activity() {
+		return activity;
+	}
+
+	/** True when nothing is under way or the step under way is between atomic steps. */
+	boolean atSafePoint() {
+		return activity == null || activity.atSafePoint();
+	}
+
+	void abortActivity() {
+		Activity a = activity;
+		activity = null;
+		activityKey = null;
+		if (a == null) return;
+		if (a instanceof plugin.kelvinlby.mapartist.build.edit.ColumnEditor editor) {
+			try {
+				pending = editor.remaining();
+			} catch (RuntimeException e) {
+				LOG.warn("MapArtist: ColumnEditor.remaining failed", e);
+			}
+		}
+		try {
+			a.abort();
+		} catch (RuntimeException e) {
+			LOG.warn("MapArtist: abort failed", e);
+		}
+	}
+
+	void abortService() {
+		Activity a = service;
+		service = null;
+		if (a == null) return;
+		try {
+			a.abort();
+		} catch (RuntimeException e) {
+			LOG.warn("MapArtist: service abort failed", e);
+		}
+	}
+
+	/** Drop everything recomputed per trip (after resume, a new trip, map restart). */
+	void clearTrip() {
+		req = null;
+		loads = null;
+		load = null;
+		pending = null;
+		audit = null;
+		auditRounds = 0;
+		editFailures = 0;
+		fixing = false;
+		extraWithdraw.clear();
+	}
+
+	// transitions (delegated to the machine)
+
+	void go(State state) {
+		machine.go(this, state);
+	}
+
+	void pause(String reason, String item) {
+		machine.pause(this, reason, item);
+	}
+
+	void fail(String reason) {
+		machine.fail(this, reason);
+	}
+
+	void emit(String kind, String reason, Object detail) {
+		machine.emit(this, kind, reason, detail);
+	}
+
+	void warn(String reason, Object detail) {
+		emit("warning", reason, detail);
+	}
+
+	void save() {
+		machine.save(this);
+	}
+}
