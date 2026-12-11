@@ -7,6 +7,11 @@ A [ZenithProxy](https://github.com/rfresh2/ZenithProxy) plugin. Based on the
 - Package: `plugin.kelvinlby.mapartist`
 - MC version: see `mc` in `gradle.properties`
 
+## Usage
+
+There are no ZenithProxy commands. Open the web UI at http://127.0.0.1:8686/ (default).
+Config is stored in `plugins/map-artist/config.json` and saved on every web UI edit and on shutdown.
+
 ## Build
 
 `./gradlew build`: the jar is written to `build/libs/`.
@@ -17,10 +22,10 @@ A [ZenithProxy](https://github.com/rfresh2/ZenithProxy) plugin. Based on the
 
 ## Install
 
-Plugins need the `java` ZenithProxy release channel (`channel set java 1.21.4`).
+Plugins need the `java` ZenithProxy release channel (`channel set java 26.3.0`).
 Copy the jar into the `plugins/` folder next to the ZenithProxy launcher and restart.
 
 ## Docs
 
 - Wiki: https://wiki.2b2t.vc/Plugins/
-- JavaDocs: https://maven.2b2t.vc/javadoc/releases/com/zenith/ZenithProxy/1.21.4-SNAPSHOT
+- JavaDocs: https://maven.2b2t.vc/javadoc/releases/com/zenith/ZenithProxy/26.3.0-SNAPSHOT

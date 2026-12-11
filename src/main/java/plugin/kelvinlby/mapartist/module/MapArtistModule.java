@@ -7,12 +7,12 @@ import com.zenith.module.api.Module;
 import java.util.List;
 
 import static com.github.rfresh2.EventConsumer.of;
-import static plugin.kelvinlby.mapartist.MapArtistPlugin.PLUGIN_CONFIG;
+import static plugin.kelvinlby.mapartist.MapArtistPlugin.CONFIG;
 
 public class MapArtistModule extends Module {
     @Override
     public boolean enabledSetting() {
-        return PLUGIN_CONFIG.enabled;
+        return CONFIG.get().enabled;
     }
 
     @Override
