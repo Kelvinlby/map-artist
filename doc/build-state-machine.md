@@ -91,7 +91,7 @@ Invariants. The machine checks them every tick, and breaking one is an event (§
 * **I4, tool never breaks:** tool durability stays above `settings.toolReserve` (default 10). A non-mending tool is swapped before then; a mending tool is mended.
 * **I5, sprint stays possible:** food stays above 6. Sprinting needs food > 6, and walking dominates the build time.
 * **I7, protected items:** ContainerService never moves the map, the tools, the food stack or the totem into a container. Deposits move block items only.
-* **I6, the machine owns movement:** while running (not `PAUSED`), it submits an `InputRequest` every bot tick at `Walker.INPUT_PRIORITY` (8000), the walk's input or "stand still". That way `AntiAFK` (5000) and `SpawnPatrol` never move the bot off a standing block.
+* **I6, the machine owns movement:** while running (not `PAUSED`), it submits an `InputRequest` every bot tick at `Walker.INPUT_PRIORITY` (8000), the walk's input or "stand still". `AntiAFK` and `SpawnPatrol` are also switched off by ModuleGuard for the task, so no anti-AFK action (walk, sneak, swing, rotate) happens while working.
 
 ## 4. The state machine
 
@@ -148,7 +148,7 @@ stateDiagram-v2
 |---|---|---|
 | `VALIDATE` | checks the input (§1); checks the stations are outside the sampled area; checks the bot is online in the overworld | `PREPARE`, or `FAILED(reason)` |
 | `PREPARE.LOCK_CONTROL` | turns ControlLock on. A controller already connected is moved to spectator (`ServerSession.transferToSpectator()`; a client older than 1.20.6 cannot be transferred and is disconnected with a message) | when no controller is left |
-| `PREPARE.GUARD_MODULES` | saves and changes ZenithProxy modules for the task: `AutoMend` off (it would move the pickaxe into the offhand and take the totem's place); `AutoEat` on with `hungerThreshold = 6` as an emergency net only (the machine eats on its own schedule, §6.3); `AutoTotem` on; `AutoRespawn` on; `AntiAFK` left on (I6 keeps it idle while running, and it keeps 2b2t's AFK kick away while `PAUSED`) | |
+| `PREPARE.GUARD_MODULES` | saves and changes ZenithProxy modules for the task: `AutoMend` off (it would move the pickaxe into the offhand and take the totem's place); `AutoEat` on with `hungerThreshold = 6` as an emergency net only (the machine eats on its own schedule, §6.3); `AutoTotem` on; `AutoRespawn` on; **`AntiAFK` off** for the whole task, together with every other module that moves, looks, swings or switches items on its own (`SpawnPatrol`...): no anti-AFK action may run while the bot works. It is switched back on only while the task is `PAUSED` and idle (2b2t's AFK kick), and off again on resume | |
 | `PREPARE.DUMP_INVENTORY` | walks to `dumpChest` and deposits everything not part of the layout (§3). Records what it deposited (for `RESTORE`) | dump chest full → `FAILED` |
 | `PREPARE.EQUIP` | from `dumpChest`: pickaxe (and listed tools) with the most durability, a totem into the offhand. From `foodChest`: one stack of food | none available → `FAILED` |
 | `PREPARE.FETCH_MAP` | one `minecraft:map` from its restock chest into hotbar 8 | out → `PAUSED(supply: map)` |
@@ -305,7 +305,7 @@ Safe points:
 
 * **Mechanism, ZenithProxy 26.3:** `SLoginFinishedOutgoingHandler` logs a whitelisted player in as `CONTROLLER_OR_SPECTATOR`. It tries `tryControllerLogin` (a CAS on `Proxy.getCurrentPlayer()`) first when `server.preferLoginAsController`, then `trySpectatorLogin`. A spectator can also take control with the `swap` command (`SpectatorSwapCommand` → `ServerSession.transferToControllingPlayer`).
 * **ControlLock:**
-  * **Mixin 1** on `SLoginFinishedOutgoingHandler.tryControllerLogin` returns `false` while locked. A `CONTROLLER_OR_SPECTATOR` login then falls through to spectator. A login that explicitly asks for `CONTROLLER` (ZenithProxy transfer cookie) is refused with ZenithProxy's own "Someone is already controlling the player" message.
+  * **Mixin 1** on `SLoginFinishedOutgoingHandler`: while locked, **every** login becomes a spectator login, whatever it asked for. `tryControllerLogin` returns `false`, so a `CONTROLLER_OR_SPECTATOR` login falls through to spectator, and a login that explicitly asks for `CONTROLLER` (ZenithProxy transfer cookie) is also made a spectator instead of being refused.
   * **Mixin 2** on `ServerSession.transferToControllingPlayer` cancels it while locked and sends the spectator a chat line ("MapArtist task <id> is running; control is locked").
   * While locked, `server.spectator.allowSpectator` is forced to `true` (saved and restored by ModuleGuard). Otherwise the fallback would disconnect the player instead of making them a spectator.
   * At lock time, a controller who is already connected is moved with `transferToSpectator()`.
