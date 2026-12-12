@@ -29,7 +29,7 @@ PALETTE = {1: "minecraft:grass_block", 8: "minecraft:white_concrete", 25: "minec
 # picked to drop itself when mined where there is a choice
 ALL_COLORS = {c: "minecraft:" + b for c, b in {
     1: "grass_block", 2: "birch_planks", 3: "mushroom_stem", 4: "redstone_block", 5: "packed_ice", 6: "iron_block",
-    7: "oak_leaves", 8: "white_concrete", 9: "clay", 10: "dirt", 11: "stone_bricks", 13: "oak_planks", 14: "quartz_block",
+    7: "oak_leaves", 8: "white_concrete", 9: "clay", 10: "coarse_dirt", 11: "stone_bricks", 13: "oak_planks", 14: "quartz_block",
     15: "orange_concrete", 16: "magenta_concrete", 17: "light_blue_concrete", 18: "yellow_concrete", 19: "lime_concrete",
     20: "pink_concrete", 21: "gray_concrete", 22: "light_gray_concrete", 23: "cyan_concrete", 24: "purple_concrete",
     25: "blue_concrete", 26: "brown_concrete", 27: "green_concrete", 28: "red_concrete", 29: "black_concrete",

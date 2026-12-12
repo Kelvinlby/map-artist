@@ -149,6 +149,10 @@ public final class BuildPlanner {
 		if (none > 0) out.add(none + " pixels with color 0 (NONE)");
 		if (water > 0) out.add(water + " WATER pixels without HIGH shade (only HIGH fits in 3 layers)");
 		if (!missing.isEmpty()) out.add("colors missing from the palette: " + missing);
+		if (palette != null && palette.containsValue(DIRT))
+			// grass spreads onto exposed dirt in daylight, turning its pixels to GRASS before their final update; and the
+			// agent takes dirt as filler (supports, references), so it would bury the color's stock
+			out.add("palette uses minecraft:dirt, which grass turns into grass_block and the agent uses as filler; use minecraft:coarse_dirt for DIRT (10)");
 		return out;
 	}
 

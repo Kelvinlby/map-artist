@@ -23,7 +23,7 @@ export const MAP_COLORS: MapColor[] = [
   { id: 7, name: 'PLANT', rgb: [0, 124, 0], blocks: ['oak_leaves', 'birch_leaves', 'acacia_leaves', 'azalea_leaves', 'jungle_leaves', 'spruce_leaves', 'dark_oak_leaves', 'mangrove_leaves'] },
   { id: 8, name: 'SNOW', rgb: [255, 255, 255], blocks: ['white_concrete', 'white_wool', 'snow_block', 'white_glazed_terracotta', 'white_shulker_box', 'white_stained_glass'] },
   { id: 9, name: 'CLAY', rgb: [164, 168, 184], blocks: ['clay'] },
-  { id: 10, name: 'DIRT', rgb: [151, 109, 77], blocks: ['jungle_planks', 'brown_mushroom_block', 'dirt', 'granite', 'jukebox', 'packed_mud', 'coarse_dirt', 'jungle_wood'] },
+  { id: 10, name: 'DIRT', rgb: [151, 109, 77], blocks: ['jungle_planks', 'brown_mushroom_block', 'granite', 'jukebox', 'packed_mud', 'coarse_dirt', 'jungle_wood'] },
   { id: 11, name: 'STONE', rgb: [112, 112, 112], blocks: ['stone', 'cobblestone', 'redstone_ore', 'smooth_stone', 'stone_bricks', 'piston', 'smoker', 'crafter'] },
   { id: 12, name: 'WATER', rgb: [64, 64, 255], blocks: [] },
   { id: 13, name: 'WOOD', rgb: [143, 119, 72], blocks: ['oak_planks', 'note_block', 'loom', 'barrel', 'beehive', 'oak_wood', 'bookshelf', 'crafting_table'] },

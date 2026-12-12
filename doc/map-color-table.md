@@ -141,7 +141,7 @@ See section 4.
 - All 7 blocks: clay, infested_chiseled_stone_bricks(X), infested_cobblestone(X), infested_cracked_stone_bricks(X), infested_mossy_stone_bricks(X), infested_stone(X), infested_stone_bricks(X)
 
 ### 10 DIRT (#976D4D)
-- **Practical:** jungle_planks, brown_mushroom_block, dirt, granite, jukebox, packed_mud, coarse_dirt, jungle_wood (+4 more)
+- **Practical:** jungle_planks, brown_mushroom_block, granite, jukebox, packed_mud, coarse_dirt, jungle_wood (+4 more). Not plain dirt: grass spreads onto it in daylight (a lab build lost DIRT pixels to GRASS this way), and the agent uses dirt as filler
 - **Full blocks, state-dependent:** jungle_log (axis=y -> DIRT, axis=x/z -> PODZOL)
 - All 33 blocks: brown_mushroom_block, coarse_dirt, dirt, dirt_path(N)(X), farmland(N)(X), granite, granite_slab(N), granite_stairs(N), granite_wall(N), hanging_roots(N), jukebox, jungle_door(N), jungle_fence(N), jungle_fence_gate(N), jungle_hanging_sign(N), jungle_log*, jungle_planks, jungle_pressure_plate(N), jungle_shelf(N), jungle_sign(N), jungle_slab(N), jungle_stairs(N), jungle_trapdoor(N), jungle_wall_hanging_sign(N), jungle_wall_sign(N), jungle_wood, packed_mud, polished_granite, polished_granite_slab(N), polished_granite_stairs(N), rooted_dirt, stripped_jungle_log, stripped_jungle_wood
 
