@@ -145,7 +145,7 @@ export const BUILD_SETTINGS_DEFAULTS: BuildSettings = {
   onMapLost: 'RESTART',
   onPlayerAttack: 'DISCONNECT',
   onStranger: 'IGNORE',
-  cleanup: 'LEAVE',
+  cleanup: 'RECOVER',
   tools: [],
   spareTool: false,
   shulkers: 0,

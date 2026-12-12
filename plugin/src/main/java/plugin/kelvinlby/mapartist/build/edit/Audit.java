@@ -18,7 +18,7 @@ import java.util.Set;
  * (warning), VERIFY catches its pixels. Columns in unloaded chunks are returned (to retry).
  *
  * <p>A column matches when its surface is at the wanted level with the wanted color ({@code ANY}: any color); a dead
- * column matches when its surface is at level 1 or lower.
+ * column is not audited (the editor checks it with BuildPlanner#holdsPlaced).
  */
 public final class Audit {
 	/** Failed rounds after which a column is given up. */

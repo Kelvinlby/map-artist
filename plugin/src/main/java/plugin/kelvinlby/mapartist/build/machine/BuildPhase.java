@@ -4,6 +4,7 @@ import plugin.kelvinlby.mapartist.MapArtistPlugin;
 import plugin.kelvinlby.mapartist.build.Activity;
 import plugin.kelvinlby.mapartist.build.Activity.Status;
 import plugin.kelvinlby.mapartist.build.BuildContext;
+import plugin.kelvinlby.mapartist.build.BuildSettings;
 import plugin.kelvinlby.mapartist.build.BuildTask;
 import plugin.kelvinlby.mapartist.build.Cell;
 import plugin.kelvinlby.mapartist.build.TaskRecord;
@@ -68,6 +69,10 @@ final class BuildPhase {
 		TaskRecord rec = r.record;
 		BuildPlanner planner = r.planner();
 		List<Trip> trips = planner.trips();
+		if (rec.tripIndex == trips.size() && rec.task.settings.cleanup == BuildSettings.Cleanup.RECOVER) {
+			startRecovery(r);
+			return;
+		}
 		if (rec.tripIndex >= trips.size()) {
 			r.go(State.FINAL_VERIFY);
 			return;
@@ -95,6 +100,44 @@ final class BuildPhase {
 		}
 		rec.loadIndex = Math.min(Math.max(0, rec.loadIndex), r.loads.size() - 1);
 		startLoad(r, r.loads.get(rec.loadIndex));
+	}
+
+	/** {@link Load#index()} of the recovery pass's last stop: everything carried goes back into the chests. */
+	static final int FINAL_DEPOSIT = -2;
+
+	/**
+	 * The recovery pass (cleanup {@code RECOVER}, §5.8), once every trip is held: every column the build touched that
+	 * still holds a placed block (the last trips' bands, dead columns left out of reach, blocks sunk into the ground) is
+	 * mined back in loads like a trip's dead columns, its drops collected, and at the end everything carried goes back
+	 * into its chest. No standing row follows, so it cannot touch the map. It is derived from the world and the record's
+	 * {@code standing} columns, so a resume simply runs it again.
+	 */
+	private static void startRecovery(Run r) {
+		TaskRecord rec = r.record;
+		BuildPlanner planner = r.planner();
+		BuildContext ctx = r.ctx();
+		r.clearTrip();
+		rec.holdRow = -1;
+		r.remainingDemand = Map.of();
+		observe(r, null);
+		List<Integer> left = planner.leftStanding(ctx.world, rec::standing);
+		Trip last = planner.trips().getLast();
+		r.loads = left.isEmpty() ? List.of()
+			: planner.loads(new Trip(planner.trips().size(), last.lastRow(), last.lastRow()), Map.of(), left, ctx.world, Inventory.blocks());
+		LOG.info("MapArtist: recovery: {} columns still hold blocks, {} loads", left.size(), r.loads.size());
+		if (rec.loadIndex >= 0 && rec.loadIndex < r.loads.size()) {
+			startLoad(r, r.loads.get(rec.loadIndex));
+		} else {
+			finalDeposit(r);
+		}
+	}
+
+	private static void finalDeposit(Run r) {
+		startLoad(r, new Load(FINAL_DEPOSIT, List.of(), Map.of(), MapGeometry.PX, 0));
+	}
+
+	private static boolean recovering(Run r) {
+		return r.record.tripIndex == r.planner().trips().size();
 	}
 
 	private static void startLoad(Run r, Load load) {
@@ -190,6 +233,7 @@ final class BuildPhase {
 					int carried = e.getValue(), keepN;
 					if (keep.contains(item)) keepN = gross.getOrDefault(item, 0) + BuildPlanner.STACK / 4
 						+ r.load.withdraw().getOrDefault(item, 0);
+					else if (r.load.index() == FINAL_DEPOSIT) keepN = 0; // the build is over: every block goes back
 					else if (item.equals(t.filler) || item.equals(BuildPlanner.DIRT)) keepN = BuildPlanner.STACK;
 					else keepN = 0;
 					if (carried <= keepN) continue;
@@ -202,6 +246,14 @@ final class BuildPhase {
 			}
 			case 1 -> {
 				if (r.transferIndex >= r.transfers.size()) {
+					if (r.load.index() == FINAL_DEPOSIT) {
+						// recovery done: on to FINAL_VERIFY
+						r.record.tripIndex = r.planner().trips().size() + 1;
+						r.record.loadIndex = 0;
+						r.clearTrip();
+						r.go(State.NEXT_TRIP);
+						return;
+					}
 					r.stage = 2;
 					return;
 				}
@@ -482,17 +534,17 @@ final class BuildPhase {
 	 */
 	static void observe(Run r, Iterable<Integer> keys) {
 		BuildContext ctx = r.ctx();
-		int floor = r.planner().floorLevel();
+		BuildPlanner planner = r.planner();
 		if (keys == null) {
-			for (int k = 0; k < MapGeometry.KEYS; k++) observe(r.record, ctx, floor, k);
+			for (int k = 0; k < MapGeometry.KEYS; k++) observe(r.record, ctx, planner, k);
 		} else {
-			for (int k : keys) observe(r.record, ctx, floor, k);
+			for (int k : keys) observe(r.record, ctx, planner, k);
 		}
 	}
 
-	private static void observe(TaskRecord rec, BuildContext ctx, int floor, int k) {
+	private static void observe(TaskRecord rec, BuildContext ctx, BuildPlanner planner, int k) {
 		Surface s = ctx.world.at(MapGeometry.px(k), MapGeometry.py(k));
-		if (s != null) rec.seen(k, s.level() > floor);
+		if (s != null) rec.seen(k, planner.recyclable(s));
 	}
 
 	private static void audit(Run r) {
@@ -514,6 +566,12 @@ final class BuildPhase {
 		TaskRecord rec = r.record;
 		r.uncoverRounds = 0;
 		rec.counters.loads++;
+		if (recovering(r)) {
+			rec.loadIndex++;
+			if (r.loads != null && rec.loadIndex < r.loads.size()) startLoad(r, r.loads.get(rec.loadIndex));
+			else finalDeposit(r);
+			return;
+		}
 		Trip trip = r.trip();
 		if (r.fixing || r.load.index() < 0) {
 			r.fixing = false;

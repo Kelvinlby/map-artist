@@ -128,6 +128,9 @@ stateDiagram-v2
         AUDIT --> EDIT: mismatch (bounded)
         AUDIT --> SERVICE_STOP: more loads in this trip
         AUDIT --> TO_LANE: last load
+        NEXT_TRIP --> RECOVER: every trip held (cleanup RECOVER)
+        RECOVER --> FINAL_DEPOSIT: every placed block mined back
+        FINAL_DEPOSIT --> NEXT_TRIP: inventory emptied into the chests
         TO_LANE --> HOLD
         HOLD --> HOLD: next standing row
         HOLD --> VERIFY: last row
@@ -163,7 +166,7 @@ stateDiagram-v2
 | `FINAL_VERIFY` | all 16384 bytes in MapView equal the blueprint, except recorded defects | other mismatches (e.g. a crash rollback undid finished trips) → back to `BUILD` at the **first trip with a mismatched pixel** (§7); recorded defects → continue or `FAILED` per `settings.onDefect` |
 | `LOCK_MAP` | **Precondition:** `FINAL_VERIFY` passed in this session, with no disconnect since. A resume in `LOCK_MAP` or `DELIVER` that finds the unlocked map in the inventory goes back to `FINAL_VERIFY`: a crash rollback can undo both the lock and the last trips, and locking then would freeze an unfinished map. Takes 1 glass pane from its chest. Opens the cartography table, puts map + pane in, takes the result (a **new** `map_id`, locked; the old item is consumed, `CartographyTableMenu`). | no pane → `PAUSED(supply: glass_pane)`; no table at `cartographyTable` → `PAUSED(station: cartography table)` |
 | `DELIVER` | puts the locked map in `productChest` and checks it arrived | chest full → `PAUSED(product chest full)` |
-| `CLEANUP` | per `settings.cleanup`: `LEAVE` (fastest) or `RECOVER` (mines the platform's remaining blocks and returns them to their chests by type) | |
+| `CLEANUP` | nothing left to do: with `settings.cleanup = RECOVER` (default) the platform was already cleared by BUILD's recovery pass (§5.8), before `FINAL_VERIFY`; with `LEAVE` the last bands stay standing | |
 | `RESTORE` | returns tools and spare food to `dumpChest`/`foodChest`, takes back the recorded original items if `settings.restoreInventory`, restores the module settings, turns ControlLock off | |
 | `DONE` / `FAILED` | reports to the website (§9). `FAILED` always runs `RESTORE` first | |
 
@@ -179,7 +182,7 @@ stateDiagram-v2
 
 The plan is deterministic, so it is recomputed on resume rather than stored. Only the trip and load index are stored, and on resume even those yield to the map bytes (§7).
 
-* **Trip boundaries** (which standing rows go together) come from the plan.
+* **Trip boundaries** (which standing rows go together) come from the plan. **Ring by ring:** a trip is extended while its chains stay feasible, but never past `RING_ROWS` = 4 standing rows (`BuildPlanner.RING_ROWS`; it was 64). A trip's band is its rows plus the ring (2–3 rows) along the whole arc, so every row more keeps another ~128 columns standing at once. With 4 rows, images (random, dithered, smooth) keep their 50–58 trips, and a flat blueprint goes from 3 trips with ~8 400 blocks standing to 37 trips with ~700; every blueprint now stands at most ~700 blocks at once (§12).
 * **Each trip's heights** are chosen when the trip starts, against the world as it is. Among the levels that satisfy every chain, the dynamic program picks the assignment with the fewest edits.
   * A column that already has a usable height and top costs nothing, so references keep whatever is standing.
   * In simulation, "lowest level first" takes 20 % longer (§8, §12).
@@ -237,7 +240,7 @@ VERIFY             §5.6
 * **Place against the face below:** every placement clicks the **UP face of the block underneath**. This keeps logs upright (`axis=y`, the "top" map color, map-color-table.md §3) and slabs as bottom slabs. It also means gravity blocks (sand, gravel, concrete powder) are always placed on support (airplace adds one, above).
 * **Never place** a block whose map color is `NONE` (glass, panes, torches...). The map looks straight through it, so it does not count as height.
 * **Mining dead columns (recycling):** a column some earlier row needed and no later standing row needs is "dead". `settings.recycle`:
-  * `ALL` (default, **tight reuse**): mine every dead column down to the floor, wherever it stands behind the band. The depot holds one chest per item, so a block left in a finished column is lost to the rest of the build: leaving references and hidden supports standing used up the lab's whole filler chest (1 728 cobblestone) in 16 of 48 trips.
+  * `ALL` (default, **tight reuse**): mine every dead column down to the floor, wherever it stands behind the band. **Every block the build placed comes out** (`BuildPlanner.holdsPlaced`): anything above the floor, and also a color block that **replaced the ground block** at level 1 (a column left at level 1 with a color). That sunk block used to stay in the ground for good: most columns of an image end at level 1 with a color, so a random image lost about 5 000 color blocks, and the depot had to stock about 5 100 blocks instead of about 1 600. A level-1 block counts as ground when it is grass, dirt or the like (whatever drops dirt); anything else is mined, leaving a hole. A dead **hole** (a sunk block mined out, or a dug reference) gets a dirt block back while the bot carries dirt (it keeps a stack): the dirt dug out of the ground goes back into it instead of piling up in the dump chest, and the platform is left flat for the next map. A hole with no dirt carried is left. The depot holds one chest per item, so a block left in a finished column is lost to the rest of the build: leaving references and hidden supports standing used up the lab's whole filler chest (1 728 cobblestone) in 16 of 48 trips.
     * Each trip's loads take every dead column still standing, in the same slice order as the band (north to south within a slice), so the bot works down from the dead rows into the band.
     * The task record keeps which columns were last seen standing (`standing`, updated at every NEXT_TRIP for all columns in view and at every AUDIT for the load's columns). A dead column out of view when the trip is planned (the band usually is, from the lane) is still taken if it was last seen standing; when the editor gets there it reads the column live.
     * A dead column gets up to 3 walks; one still out of reach stays marked standing and is tried again on the next trip.
@@ -304,6 +307,14 @@ Also compare the pixels of **earlier** trips, which is cheap. A change there mea
 A pixel that is wrong after it was finalized cannot be fixed without rewriting a large area. Any standing position that reaches it also reaches everything within 126 blocks. `settings.onDefect`:
 * `CONTINUE` (default): build the rest, lock, deliver, report the defect list;
 * `FAIL`: stop, report, keep the unlocked map.
+
+### 5.8 Recovery pass (cleanup `RECOVER`)
+
+With `settings.cleanup = RECOVER` (the default), `NEXT_TRIP` after the last trip does not go to `FINAL_VERIFY` yet. It plans one more pass with no standing rows (`tripIndex` = number of trips): every column any trip needed that still holds a placed block (`BuildPlanner.leftStanding`: the last trips' bands, dead columns left out of reach, sunk blocks) becomes a dead column, and they are split into loads exactly like a trip's recycling. Each load runs `SERVICE_STOP` → `RESTOCK` (which deposits what the last load brought back) → `TO_BAND` → `EDIT` → `COLLECT` → `AUDIT`. After the last load comes the **final deposit**: one more `SERVICE_STOP` → `RESTOCK` that keeps nothing, not even the stack of filler and dirt, so every block goes back into its chest (the dump chest for items without one). Then `tripIndex` moves past the pass and `NEXT_TRIP` goes to `FINAL_VERIFY`.
+
+* No hold follows, so the pass cannot touch the map (I1 still holds: the map is never selected).
+* It is derived from the world and the record's `standing` columns, not stored: a resume whose map bytes show every trip done, with the pass not finished, simply runs it again (§7).
+* After the pass the depot holds what it started with, less the blocks a trip could not recover (logged as drops left behind or columns out of reach).
 
 ## 6. Events and service needs (interrupts)
 

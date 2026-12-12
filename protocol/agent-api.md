@@ -157,12 +157,12 @@ The agent builds it on its configured platform (above), with its configured bloc
 | `toolReserve` | `10` | tool durability never goes below this |
 | `foodReserve` | `16` | food items carried below which a refill is due |
 | `healthLow` | `10` | health below which the bot retreats and eats |
-| `recycle` | `"ALL"` | `ALL` (every dead column is mined back), `SCARCE` (only tops of colors running short) or `NONE`: mining placed blocks back for reuse |
+| `recycle` | `"ALL"` | `ALL` (every dead column is mined back, a block sunk into the ground included, and dug holes get their dirt back), `SCARCE` (only tops of colors running short) or `NONE`: mining placed blocks back for reuse |
 | `onDefect` | `"CONTINUE"` | `CONTINUE` or `FAIL` when unfixable pixels remain |
 | `onMapLost` | `"RESTART"` | `RESTART` or `FAIL` when the map item is lost |
 | `onPlayerAttack` | `"DISCONNECT"` | `DISCONNECT` or `FLEE` |
 | `onStranger` | `"IGNORE"` | `IGNORE`, `PAUSE` or `DISCONNECT` when a stranger comes into visual range |
-| `cleanup` | `"LEAVE"` | `LEAVE` or `RECOVER` (mine the platform's blocks back into their chests) |
+| `cleanup` | `"RECOVER"` | `RECOVER` (after the last trip, mine every block the build placed back and return everything carried to the chests, before `FINAL_VERIFY`) or `LEAVE` (the last bands stay standing) |
 | `tools` | `[]` | one extra tool item id for hotbar 3, e.g. `minecraft:shears` (pickaxe, shovel and axe are always part of the kit; later entries are ignored) |
 | `spareTool` | `false` | carry one spare non-mending pickaxe |
 | `shulkers` | `0` | shulker palettes; not implemented yet, must be `0` |

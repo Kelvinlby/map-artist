@@ -25,7 +25,11 @@ public class BuildSettings {
 	public OnMapLost onMapLost = OnMapLost.RESTART;
 	public OnPlayerAttack onPlayerAttack = OnPlayerAttack.DISCONNECT;
 	public OnStranger onStranger = OnStranger.IGNORE;
-	public Cleanup cleanup = Cleanup.LEAVE;
+	/**
+	 * After the last trip: RECOVER (default) mines every block the build placed back into its chest, so the depot ends
+	 * with what it started with; LEAVE keeps the last bands standing.
+	 */
+	public Cleanup cleanup = Cleanup.RECOVER;
 	/** One optional extra tool for hotbar 3 (item id, e.g. minecraft:shears); pickaxe, shovel and axe are the kit. */
 	public List<String> tools = new ArrayList<>();
 	/**

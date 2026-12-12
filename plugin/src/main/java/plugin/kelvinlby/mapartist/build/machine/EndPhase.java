@@ -34,8 +34,7 @@ final class EndPhase {
 			case LOCK_MAP -> lockMap(r);
 			case DELIVER -> deliver(r);
 			case CLEANUP -> {
-				if (r.record.task.settings.cleanup == BuildSettings.Cleanup.RECOVER)
-					LOG.warn("MapArtist: cleanup RECOVER is not implemented yet; leaving the platform as it is"); // TODO
+				// RECOVER ran as BUILD's recovery pass, before FINAL_VERIFY (BuildPhase.startRecovery): nothing is left here
 				r.restoreStage = 0;
 				r.go(State.RESTORE);
 			}

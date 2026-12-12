@@ -1,6 +1,7 @@
 package plugin.kelvinlby.mapartist.build.machine;
 
 import plugin.kelvinlby.mapartist.build.Activity.Status;
+import plugin.kelvinlby.mapartist.build.BuildSettings;
 import plugin.kelvinlby.mapartist.build.TaskRecord;
 import plugin.kelvinlby.mapartist.build.TaskRecord.State;
 import plugin.kelvinlby.mapartist.build.control.ControlLock;
@@ -151,6 +152,13 @@ final class Resume {
 		rec.verifiedTrips.removeIf(v -> v >= t);
 		r.pixelsVerified = -1;
 		if (t >= trips.size()) {
+			if (rec.task.settings.cleanup == BuildSettings.Cleanup.RECOVER && rec.tripIndex <= trips.size()) {
+				// every trip held, the recovery pass not finished: run it (again; it reads what still stands)
+				rec.tripIndex = trips.size();
+				rec.holdRow = -1;
+				done(r, State.NEXT_TRIP);
+				return;
+			}
 			done(r, State.FINAL_VERIFY);
 			return;
 		}

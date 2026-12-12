@@ -41,7 +41,8 @@ class BuildPlannerTest {
 				int peak = planner.peakSlots(load, world);
 				maxPeak = Math.max(maxPeak, peak);
 				for (ColumnEdit e : load.edits()) {
-					world.apply(e.key(), e.want());
+					if (e.dead()) world.cols.remove(e.key()); // mined back, the ground put back
+					else world.apply(e.key(), e.want());
 					covered.add(e.key());
 				}
 				loads++;
@@ -83,7 +84,7 @@ class BuildPlannerTest {
 	}
 
 	@ParameterizedTest
-	@CsvSource({"random,1,45,56", "random,2,45,56", "dither,1,43,54", "dither,3,43,54", "smooth,1,50,64", "flat,1,3,3", "flat,4,3,3"})
+	@CsvSource({"random,1,45,56", "random,2,45,56", "dither,1,43,54", "dither,3,43,54", "smooth,1,50,64", "flat,1,37,37", "flat,4,37,37"})
 	void buildsEveryPixel(String kind, long seed, int minTrips, int maxTrips) {
 		BuildPlanner p = planner(kind, seed);
 		int rows = 0;

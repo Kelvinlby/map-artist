@@ -115,6 +115,8 @@ Simulated results (the default columns use 16 update ticks per position, 147 sta
 | image-like (shade regions) | adaptive | 57 | 27 267 | 854 | 455 + 1 251 (66) |
 | all NORMAL | adaptive (64-step cap) | 3 | 16 635 | 8 444 | 304 + 8 237 (168) |
 
+**Ring by ring (implemented):** the plugin caps a trip at 4 standing rows (`BuildPlanner.RING_ROWS`), so the band is always about one ring deep, and mines back every block the build placed as soon as its column is dead, the blocks that replaced the ground included. Then no blueprint keeps more than about 700 blocks standing at once (the all-NORMAL row above drops from 8 444 to about 700, for 37 trips instead of 3), and the depot needs about 1 600–2 600 blocks of stock (build-state-machine.md §5.1, §5.3).
+
 A 4th layer (level 4) cuts random art to 36–39 trips. That is the trade-off if 3 layers is not a hard limit. For art with long flat runs, cap the steps per trip by what the inventory can carry, not by feasibility.
 
 Compare a classic staircase: 16 384 color blocks plus up to tens of thousands of supports, all standing at once, with columns far taller than 3.
@@ -155,6 +157,7 @@ After the last trip, lock the map in a cartography table with a glass pane. This
 
 * **Blocks in the world:** blocks are recycled all the time. At most about **800 blocks** are placed at once. The depot needs about 1 200–2 000 blocks in total, with 18–60 of each color depending on the art. A staircase build needs 16 384 color blocks or more.
 * **Recycling rule:** anything below a color top, and every free reference, can be any block that does not map to `NONE`. So a mined color block is reused on the spot as hidden support or as a reference, before any filler is taken from the depot.
+* **Everything comes back:** a dead column is mined down to the ground, and a color block that replaced the ground block is mined out too (its hole gets dirt back). After the last trip a recovery pass mines the last bands and returns every block to its chest.
 * **The limit is distinct types per load, not block count.** A trip places about 500 blocks along a 128-column arc. Those need one slot per color type, plus slots for the mined blocks being brought back. When the band uses more than about 30 colors, one load cannot do the whole trip.
 * **How trips are split:** `inventory_plan()` in the simulator splits each trip's edits, ordered west to east along the arc, into **loads**. Each load is one depot round trip, and it starts with exactly the shortfall per type withdrawn. A load ends when its inventory would go over 33 slots at any point.
 

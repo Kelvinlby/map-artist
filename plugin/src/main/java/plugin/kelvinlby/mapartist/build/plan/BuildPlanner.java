@@ -40,8 +40,10 @@ import static plugin.kelvinlby.mapartist.build.plan.MapGeometry.shadeOk;
 public final class BuildPlanner {
 	/** Block slots for building blocks (§3). */
 	public static final int BLOCK_SLOTS = 30;
-	/** Most steps (standing rows) per trip, as in {@code plan_adaptive}. */
+	/** Most steps (standing rows) per trip in {@code plan_adaptive}; the old default, kept for comparisons. */
 	public static final int MAX_STEPS_PER_TRIP = 64;
+	/** Most standing rows per trip by default: one ring at a time. */
+	public static final int RING_ROWS = 4;
 	/** Highest planner level. */
 	public static final int TOP = 3;
 	/** Level of the untouched ground. */
@@ -59,6 +61,7 @@ public final class BuildPlanner {
 
 	private static final int UNKNOWN_COLOR = -2;
 
+	private final int maxRows;
 	private final byte[] blueprint;
 	private final Map<Integer, String> palette;
 	private final Map<String, Integer> colorOfItem = new HashMap<>();
@@ -85,6 +88,15 @@ public final class BuildPlanner {
 	 * @throws IllegalArgumentException when {@link #validate} finds a problem
 	 */
 	public BuildPlanner(byte[] blueprint, Map<Integer, String> palette, String filler) {
+		this(blueprint, palette, filler, RING_ROWS);
+	}
+
+	/**
+	 * @param maxRows most standing rows per trip (the ring's depth); {@link #RING_ROWS} by default
+	 */
+	public BuildPlanner(byte[] blueprint, Map<Integer, String> palette, String filler, int maxRows) {
+		if (maxRows < 1) throw new IllegalArgumentException("maxRows must be at least 1");
+		this.maxRows = maxRows;
 		List<String> problems = validate(blueprint, palette);
 		if (!problems.isEmpty()) throw new IllegalArgumentException(String.join("; ", problems));
 		this.blueprint = blueprint.clone();
@@ -164,7 +176,7 @@ public final class BuildPlanner {
 		while (k <= k1) {
 			int first = k;
 			if (!feasible(first, k)) throw new IllegalStateException("single standing row " + k + " infeasible");
-			while (k + 1 <= k1 && k - first + 1 < MAX_STEPS_PER_TRIP && feasible(first, k + 1)) k++;
+			while (k + 1 <= k1 && k - first + 1 < maxRows && feasible(first, k + 1)) k++;
 			out.add(new Trip(out.size(), first, k));
 			k++;
 		}
@@ -420,9 +432,65 @@ public final class BuildPlanner {
 		List<Integer> out = new ArrayList<>();
 		for (int k : dyingColumns(trip)) {
 			Surface s = world.at(px(k), py(k));
-			if (s != null ? s.level() > floorLevel() : standing.test(k)) out.add(k);
+			if (s != null ? recyclable(s) : standing.test(k)) out.add(k);
 		}
 		return out;
+	}
+
+	/**
+	 * Whether a dead column is worth a visit: it holds placed blocks ({@link #holdsPlaced}), or (on the ground) it is a
+	 * hole the dirt dug out of it can go back into, so the dirt does not pile up in the depot and the platform is left
+	 * flat for the next map.
+	 */
+	public boolean recyclable(Surface s) {
+		return holdsPlaced(s) || s != null && !airplace && s.level() < GROUND;
+	}
+
+	/**
+	 * Every column some trip needed that still holds placed blocks once all trips are done: the recovery pass after the
+	 * last trip (cleanup {@code RECOVER}) mines them all back, so no block of the build stays on the platform.
+	 */
+	public List<Integer> leftStanding(SurfaceView world, java.util.function.IntPredicate standing) {
+		List<Integer> out = new ArrayList<>();
+		for (int k = 0; k < MapGeometry.KEYS; k++) {
+			if (lastNeed[k] < 0) continue;
+			Surface s = world.at(px(k), py(k));
+			if (s != null ? recyclable(s) : standing.test(k)) out.add(k);
+		}
+		return out;
+	}
+
+	/** Map color of dirt; a dirt top is the ground as well. */
+	public static final int DIRT_COLOR = 10;
+
+	/**
+	 * Whether a column still holds a block the build placed, so recycling it gives blocks back: anything above the floor,
+	 * and (on the ground) a block that replaced the ground block at level 1. That sunk block is the top of every column
+	 * left at level 1 with a color, most of a random image's columns: leaving it there lost thousands of blocks a map.
+	 */
+	public boolean holdsPlaced(Surface s) {
+		return holdsPlaced(s, airplace, groundColor);
+	}
+
+	/**
+	 * {@link #holdsPlaced(Surface)} for the editor, which has no planner: the ground's color is only needed when the
+	 * column's blocks are unknown ({@code groundColor} {@code < 0}: grass).
+	 */
+	public static boolean holdsPlaced(Surface s, boolean airplace, int groundColor) {
+		if (s == null) return false;
+		if (s.level() > (airplace ? EMPTY : GROUND)) return true;
+		if (airplace || s.level() < GROUND) return false;
+		return !groundTop(s, groundColor);
+	}
+
+	/** Whether the top block of a level-1 column is the ground itself (grass, dirt and the like). */
+	private static boolean groundTop(Surface s, int groundColor) {
+		List<String> st = s.stack();
+		if (st != null && st.size() == s.level() + 1) {
+			String top = st.get(s.level());
+			return top == null || DIRT.equals(rawDrop(top)) || top.equals("minecraft:air");
+		}
+		return s.color() == DIRT_COLOR || s.color() == (groundColor < 0 ? 1 : groundColor);
 	}
 
 	/**
@@ -476,7 +544,7 @@ public final class BuildPlanner {
 		for (Trip t : trips) {
 			for (int k : dyingColumns(t, view)) {
 				level[k] = floorLevel();
-				color[k] = airplace ? -1 : FILL;
+				color[k] = airplace ? -1 : DIRT_COLOR;       // mined back, dirt put back in the ground
 			}
 			for (Map.Entry<Integer, ColumnReq> e : requirements(t, view).entrySet()) {
 				int k = e.getKey();
@@ -488,7 +556,7 @@ public final class BuildPlanner {
 			int[] now = new int[64];
 			int fill = 0;
 			for (int k = 0; k < MapGeometry.KEYS; k++) {
-				boolean placedColor = color[k] >= 0 && (airplace || level[k] >= 2 || color[k] != 1);   // not the untouched grass
+				boolean placedColor = color[k] >= 0 && (airplace || level[k] >= 2 || color[k] != 1 && color[k] != DIRT_COLOR);   // not the ground
 				if (placedColor) now[color[k]]++;
 				// supports: blocks above the ground under a color top, or the whole stack of a reference; with airplace,
 				// one block per reference and one under a falling color above level 0
@@ -511,6 +579,31 @@ public final class BuildPlanner {
 	/** One column's edit as items: mined (top first), then placements in order (null = any support). */
 	record Ops(List<String> mined, List<String> places) {
 		static final Ops NONE = new Ops(List.of(), List.of());
+	}
+
+	/**
+	 * A dead column mined back: every placed block, top first, down to the floor or, on the ground, down to a ground block
+	 * at level 1 (a block sunk into the ground comes out too; the editor puts dirt back in the hole when it carries some,
+	 * which the load does not count on).
+	 */
+	Ops deadOps(Surface s) {
+		if (s == null) s = unknown();
+		if (!holdsPlaced(s)) return Ops.NONE;
+		List<String> mined = new ArrayList<>();
+		if (airplace) {
+			for (int lv = s.level(); lv > EMPTY; lv--) {
+				String item = airplaceItemAt(s, lv);
+				if (item != null) mined.add(drop(item));
+			}
+			return new Ops(mined, List.of());
+		}
+		List<String> st = editable(s, Math.max(0, s.level()));
+		while (!st.isEmpty()) {
+			String top = st.getLast();
+			if (st.size() == GROUND && (top == null || DIRT.equals(rawDrop(top)))) break;
+			mined.add(drop(st.removeLast()));
+		}
+		return mined.isEmpty() ? Ops.NONE : new Ops(mined, List.of());
 	}
 
 	/** {@code column_ops}: the items mined and placed to bring a column to {@code want}. */
@@ -701,7 +794,10 @@ public final class BuildPlanner {
 			return Integer.compare(px(a.key()), px(b2.key()));
 		});
 		Map<Integer, Ops> opsOf = new HashMap<>();
-		for (ColumnEdit e : all) opsOf.put(e.key(), columnOps(world == null ? null : world.at(px(e.key()), py(e.key())), e.want()));
+		for (ColumnEdit e : all) {
+			Surface s = world == null ? null : world.at(px(e.key()), py(e.key()));
+			opsOf.put(e.key(), e.dead() ? deadOps(s) : columnOps(s, e.want()));
+		}
 
 		// split greedily at slice boundaries; a slice too big for one load is split by columns
 		int cap = BLOCK_SLOTS - 2;                    // two slots for a carried stack of filler and of dirt
@@ -840,7 +936,10 @@ public final class BuildPlanner {
 	/** Most block slots a load needs at once, starting from its withdrawal (for checks). */
 	public int peakSlots(Load load, SurfaceView world) {
 		List<Ops> ops = new ArrayList<>();
-		for (ColumnEdit e : load.edits()) ops.add(columnOps(world.at(px(e.key()), py(e.key())), e.want()));
+		for (ColumnEdit e : load.edits()) {
+			Surface s = world.at(px(e.key()), py(e.key()));
+			ops.add(e.dead() ? deadOps(s) : columnOps(s, e.want()));
+		}
 		return run(ops, load.withdraw(), colorItems(ops)).peak();
 	}
 }

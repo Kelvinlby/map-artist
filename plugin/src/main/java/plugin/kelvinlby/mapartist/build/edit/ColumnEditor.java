@@ -16,6 +16,7 @@ import plugin.kelvinlby.mapartist.interact.BreakEngine;
 import plugin.kelvinlby.mapartist.interact.Faces;
 import plugin.kelvinlby.mapartist.interact.PlaceEngine;
 import plugin.kelvinlby.mapartist.interact.Sight;
+import plugin.kelvinlby.mapartist.build.plan.BuildPlanner;
 import plugin.kelvinlby.mapartist.interact.BlockPlacer;
 import plugin.kelvinlby.mapartist.interact.Rotations;
 import plugin.kelvinlby.mapartist.navigate.Walker;
@@ -579,8 +580,11 @@ public final class ColumnEditor implements Activity {
 		int h = e.dead() ? cell.floorLevel() : e.want().level();
 		boolean any = e.dead() || e.want().any();
 		if (e.dead()) {
-			if (s.level() <= cell.floorLevel()) return null;
-			return new Op(true, cell.surface(px, py, s.level()), null);
+			// recycling: every placed block comes out, a block sunk into the ground too; dirt goes back in the hole
+			if (BuildPlanner.holdsPlaced(s, cell.airplace(), -1)) return new Op(true, cell.surface(px, py, s.level()), null);
+			if (!refill(s)) return null;
+			BlockPos hole = cell.surface(px, py, BuildPlanner.GROUND);
+			return BlockPlacer.free(hole) ? new Op(false, hole, BuildPlanner.DIRT) : null;
 		}
 		if (s.level() > h) return new Op(true, cell.surface(px, py, s.level()), null);
 		if (s.level() == h) {
@@ -664,9 +668,17 @@ public final class ColumnEditor implements Activity {
 
 	// Printer sweep
 
-	/** Whether a column meets its edit (a dead column: down to the floor, which with air placing is below level 1). */
+	/**
+	 * Whether a column meets its edit. A dead column: no placed block left in it (down to the floor, which with air
+	 * placing is below level 1; on the ground, a ground block at level 1, or a hole when no dirt is carried to fill it).
+	 */
 	private boolean matches(ColumnEdit e, Surface s) {
-		return e.dead() ? s.level() <= cell.floorLevel() : Audit.matches(e, s);
+		return e.dead() ? !BuildPlanner.holdsPlaced(s, cell.airplace(), -1) && !refill(s) : Audit.matches(e, s);
+	}
+
+	/** Whether a dead column's hole (level 0) gets its dirt back: on the ground, while dirt is carried. */
+	private boolean refill(Surface s) {
+		return !cell.airplace() && s.level() == BuildPlanner.GROUND - 1 && Inventory.count(BuildPlanner.DIRT) > 0;
 	}
 
 	/** Whether a placement at pos is under way: sent and not shown yet. */
