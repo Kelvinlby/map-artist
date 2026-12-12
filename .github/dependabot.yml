@@ -22,6 +22,10 @@ updates:
     directory: "/website"
     schedule:
       interval: "weekly"
+    ignore:
+      # The website runs on Node 24: keep @types/node on 24.x.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       dependencies:
         patterns:
