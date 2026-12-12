@@ -281,8 +281,9 @@ public final class ServiceLayer {
 				}
 			}
 			if (ctx.record.leverOn) {
-				boolean near = lever != null ? Hands.inReach(lever) || Hands.distance(bath) <= 6 : Hands.distance(bath) <= 6;
-				detect(Kind.LEVER_ON, near ? Priority.DUE_NOW : Priority.DUE_AT_DEPOT, bath.toShortString());
+				// a bath left running burns the xp stock every second: stop it now, wherever the bot is (it was left for
+				// the next depot stop, minutes away)
+				detect(Kind.LEVER_ON, Priority.DUE_NOW, bath.toShortString());
 			}
 		}
 
