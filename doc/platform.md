@@ -67,7 +67,7 @@ agent sends supply requests (§6.2) before a chest runs dry.
 
 A lever-operated bottle dispenser (§1 `xpBath`, §6.4). While the lever is on, a torch clock fires the dispenser about
 once a second at the bot's head; turning the lever off stops it on the next pulse. Verified in the lab: 20 bottles in
-20 s with the lever on, none with it off, no torch burnout. A machine built the other way round, running while its lever is off, is fine too: set `platform.xpLeverInverted` as a first guess. The agent starts and stops the bath by what it sees it do (xp bottles flying near it): it clicks, watches, and clicks again until the bath runs or stays quiet, so any machine works, also one that reacts to the lever's changes rather than its position.
+20 s with the lever on, none with it off, no torch burnout. A machine built the other way round, running while its lever is off, is fine too: set `platform.xpLeverInverted` and the agent reads the lever that way: powered means running, or unpowered on an inverted machine.
 
 How it works: the lever hangs from the ceiling block `C` and powers it. An inverter torch `I` on `C` goes off, which
 releases block `X`; the clock torch `T` on `X` then toggles through two repeaters `R1`, `R2` that loop back into `X`.

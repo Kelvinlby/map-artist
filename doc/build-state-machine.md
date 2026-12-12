@@ -405,7 +405,7 @@ Safe points:
   Always mend to full: the trip to the bath costs more than the bath.
 * **Non-mending tool:** at `dumpChest`, put the worn tool back and take the one with the most durability. With `settings.spareTool = true` the bot carries one spare (1 slot fewer for blocks). It then swaps on the spot, and refetches at the next depot stop that passes `dumpChest`.
 * **The trigger looks ahead** (§6.2), so a tool never runs out mid-load in normal operation.
-* **Starting and stopping the xp bath** goes by what the machine does, never by its lever: a machine may run with the lever on or off, or react to the lever's changes rather than its position. To start, the bot clicks (unless bottles are already coming) and waits up to 4 s for an xp bottle near the bath or a tool gaining durability; none, it clicks again (4 tries, then a warning and a tool swap instead). To stop, it clicks and waits for 3.5 s without a new bottle (bottles appearing within 0.3 s of the click were already fired); one comes, it clicks again (4 tries, then a warning, and the "left on" need keeps coming back for it). The lever position seen running is remembered in the task record (`xpOnPowered`); `platform.xpLeverInverted` is only the first guess. Near the bath, bottles flying mean it runs, whatever the lever shows.
+* **Starting and stopping the xp bath** goes by its lever's powered state and the platform's `xpLeverInverted`: the bath runs while the lever is powered, or unpowered on an inverted machine. The bot clicks only while standing in the bath and waits for the lever to read the wanted state; before leaving it always switches the bath off. A bath read as running while the bot is not mending is stopped at once, wherever the bot is.
 
 ### 6.5 Safe spot
 

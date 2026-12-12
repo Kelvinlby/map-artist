@@ -31,8 +31,6 @@ public class TaskRecord {
 	public List<ItemCount> originalItems = new ArrayList<>();
 	/** The xp bath lever may have been left on (§6.4). */
 	public boolean leverOn;
-	/** The lever position the xp bath was last seen running with (true: powered); null until seen. */
-	public Boolean xpOnPowered;
 	/**
 	 * The task's unlocked map was put in the product chest by a HANDOVER (account swap): the next account takes it from
 	 * there at FETCH_MAP instead of an empty map.

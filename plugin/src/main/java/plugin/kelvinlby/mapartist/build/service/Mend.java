@@ -4,7 +4,6 @@ import plugin.kelvinlby.mapartist.build.Activity;
 import plugin.kelvinlby.mapartist.build.BuildContext;
 import plugin.kelvinlby.mapartist.build.io.Inventory.Tool;
 import plugin.kelvinlby.mapartist.build.io.WorldView;
-import plugin.kelvinlby.mapartist.build.io.XpSense;
 import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
 
 import java.util.ArrayDeque;
@@ -13,19 +12,11 @@ import java.util.Map;
 
 /**
  * Mending at the xp bath (build-state-machine.md §6.4): feet in {@code xpBath}, lever at {@code xpBath} or the block
- * above; the bath started, then each damaged mending kit tool (pickaxe, shovel, axe) is held in turn - mending only
- * repairs the held item (the offhand keeps the totem) - until it is full or 5 s pass without gain; the bath ALWAYS
- * stopped before leaving. {@code record.leverOn} (the bath may run) is set before the first click and cleared once the
- * bath is seen stopped. Finishes DONE after it is stopped; {@link #gained()} and {@link #leverMissing()} tell the caller
- * whether the bath worked (else it swaps the tool).
- * <p>
- * <b>Started and stopped by its effect, not its lever.</b> A machine may run with the lever on or off, or react to the
- * lever's changes rather than its position, so the lever's state proves nothing. To start: click (unless it already
- * runs) and wait up to {@link #START_WAIT} for an xp bottle near the bath ({@link XpSense}) or a tool gaining durability;
- * none, click again (up to {@link #TRIES}). To stop: click, then wait for {@link #STOP_QUIET} without a new bottle
- * (bottles fired within {@link #CLICK_GRACE} of the click were already on their way); one comes, click again. The lever
- * position seen running is remembered ({@code record.xpOnPowered}) as the first guess for the next start and stop; the
- * config's {@code platform.xpLeverInverted} is only the guess before that.
+ * above, lever switched on only if it reads off; then each damaged mending kit tool (pickaxe, shovel, axe) is held in
+ * turn - mending only repairs the held item (the offhand keeps the totem) - until it is full or 5 s pass without gain;
+ * the lever ALWAYS switched off before leaving. {@code record.leverOn} is set before the first
+ * click and cleared once the lever reads off. Finishes DONE after the lever is off; {@link #gained()} and
+ * {@link #leverMissing()} tell the caller whether the bath worked (else it swaps the tool).
  * <p>
  * With {@code mend = false} it only switches the lever off (the "lever left on" need).
  * <p>
@@ -34,14 +25,6 @@ import java.util.Map;
  */
 public final class Mend implements Activity {
 	private static final long NO_GAIN_MILLIS = 5_000;
-	/** Longest wait after a click for the bath to show it runs (a bottle or a gain). */
-	private static final long START_WAIT = 4_000;
-	/** Quiet time after a click that proves the bath stopped. */
-	private static final long STOP_QUIET = 3_500;
-	/** Bottles appearing this soon after a click were fired before it. */
-	private static final long CLICK_GRACE = 300;
-	/** Clicks per start or stop before giving up. */
-	private static final int TRIES = 4;
 
 	private enum Phase { WALK, FIND, NEXT, SELECT, ON, MEND, OFF, DONE }
 
@@ -61,82 +44,30 @@ public final class Mend implements Activity {
 	private boolean leverMissing;
 	private String failure;
 
-	/**
-	 * Brings the bath to a wanted state by its effect: one click, then watch; another click when it did not change.
-	 * Each call: 1 when the bath is seen in the wanted state, 0 while working, -1 when it cannot (no lever, out of reach,
-	 * still wrong after {@link #TRIES} clicks).
-	 */
+	/** A switch of the lever to a wanted state: one click, then up to 10 ticks for the chunk cache to show it. */
 	private final class Toggle {
-		long clickedAt;
-		int clicks;
-		boolean started;
+		int sinceClick = Integer.MAX_VALUE / 2, clicks;
 
 		void reset() {
-			clickedAt = 0;
+			sinceClick = Integer.MAX_VALUE / 2;
 			clicks = 0;
-			started = false;
 		}
 
+		/** 1 when the lever reads {@code want}, 0 while switching, -1 when it cannot (gone, out of reach, no change). */
 		int to(boolean want) {
-			if (lever == null || WorldView.leverPowered(lever) == null) return -1;
-			long now = System.currentTimeMillis();
-			Hands.still(Mend.this);
-			if (!started) {
-				started = true;
-				// already as wanted? running shows within a moment; stopped needs the quiet time, so a stop always clicks
-				// unless the lever already reads "off" by the polarity known so far and nothing fired lately
-				boolean runs = XpSense.firedWithin(2_500) || gainedSince(now - 2_500);
-				if (want && runs) return 1;
-				if (!want && !runs && Boolean.FALSE.equals(running(ctx, lever))) {
-					clickedAt = now; // verify the quiet without a click
-					return 0;
-				}
-				return click(now);
+			Boolean on = running(ctx, lever);
+			if (on == null) return -1;
+			if (on == want) return 1;
+			if (++sinceClick < 10) {
+				Hands.still(Mend.this);
+				return 0;
 			}
-			long since = now - clickedAt;
-			if (want) {
-				if (XpSense.lastBottle() > clickedAt || gainedSince(clickedAt)) {
-					learn(true);
-					return 1;
-				}
-				if (since < START_WAIT) return 0;
-			} else {
-				if (XpSense.lastBottle() > clickedAt + CLICK_GRACE) {
-					if (since < CLICK_GRACE + 600) return 0; // let a second bottle confirm before clicking again
-					return click(now);
-				}
-				if (since < STOP_QUIET) return 0;
-				learn(false);
-				return 1;
-			}
-			return click(now);
-		}
-
-		private int click(long now) {
-			if (clicks >= TRIES || !Hands.inReach(lever)) return -1;
+			if (clicks >= 6 || !Hands.inReach(lever)) return -1;
 			Hands.click(Mend.this, lever);
 			clicks++;
-			clickedAt = now;
+			sinceClick = 0;
 			return 0;
 		}
-
-		/** Remembers which lever position the bath runs with, from what it was just seen doing. */
-		private void learn(boolean runs) {
-			Boolean powered = WorldView.leverPowered(lever);
-			if (powered == null) return;
-			Boolean onPowered = runs ? powered : !powered;
-			if (!onPowered.equals(ctx.record.xpOnPowered)) {
-				ctx.record.xpOnPowered = onPowered;
-				service.save();
-			}
-		}
-	}
-
-	/** When a tool held here last gained durability (wall clock ms). */
-	private long gainedAt;
-
-	private boolean gainedSince(long t) {
-		return gainedAt > t;
 	}
 
 	Mend(BuildContext ctx, ServiceLayer service, boolean mend) {
@@ -162,9 +93,7 @@ public final class Mend implements Activity {
 	 */
 	static Boolean running(BuildContext ctx, BlockPos lever) {
 		Boolean powered = lever == null ? null : WorldView.leverPowered(lever);
-		if (powered == null) return null;
-		Boolean onPowered = ctx.record.xpOnPowered;
-		return onPowered != null ? powered == onPowered : powered ^ ctx.task.xpLeverInverted;
+		return powered == null ? null : powered ^ ctx.task.xpLeverInverted;
 	}
 
 	static BlockPos findLever(BlockPos bath) {
@@ -234,25 +163,16 @@ public final class Mend implements Activity {
 					seen.putIfAbsent(tool, new int[] {best, best});
 					lastGain = System.currentTimeMillis();
 					// the lever stays on from one tool to the next
-					phase = ctx.record.leverOn && (XpSense.firedWithin(2_500) || gainedSince(System.currentTimeMillis() - 2_500)) ? Phase.MEND : Phase.ON;
+					phase = Boolean.TRUE.equals(running(ctx, lever)) && ctx.record.leverOn ? Phase.MEND : Phase.ON;
 					if (phase == Phase.MEND) service.mending = true;
-					else toggle.reset();
 				}
 				return Status.RUNNING;
 			}
 			case ON -> {
 				setLeverOn(true);
-				if (tool != null) {
-					int d = tool.durability();
-					if (d > best) { // the tool gains: the bath runs
-						best = d;
-						gainedAt = System.currentTimeMillis();
-						if (seen.get(tool) != null) seen.get(tool)[1] = d;
-					}
-				}
 				int r = toggle.to(true);
 				if (r < 0) {
-					ctx.reporter.warn("xp bath does not start (no bottle after " + TRIES + " clicks)", null);
+					ctx.reporter.warn("xp bath lever does not switch on", null);
 					toggle.reset();
 					phase = Phase.OFF;
 				} else if (r > 0) {
@@ -270,7 +190,6 @@ public final class Mend implements Activity {
 				if (d > best) {
 					best = d;
 					lastGain = System.currentTimeMillis();
-					gainedAt = lastGain;
 					seen.get(tool)[1] = d;
 				}
 				if (d < 0 || (max > 0 && d >= max) || System.currentTimeMillis() - lastGain >= NO_GAIN_MILLIS) phase = Phase.NEXT;
@@ -282,8 +201,7 @@ public final class Mend implements Activity {
 				service.mending = false;
 				if (r < 0) {
 					// Leave leverOn set: the "lever left on" need comes back for it
-					failure = "could not stop the xp bath (bottles still coming after " + TRIES + " clicks)";
-					ctx.reporter.warn(failure, null);
+					failure = "could not switch the xp bath lever off";
 					return Status.FAILED;
 				}
 				setLeverOn(false);
@@ -312,7 +230,7 @@ public final class Mend implements Activity {
 		service.mending = false;
 		if (lever != null && ctx.record.leverOn) {
 			// One click if it reads on and is in reach; leverOn stays set until the lever is seen off
-			if ((XpSense.firedWithin(2_500) || Boolean.TRUE.equals(running(ctx, lever))) && Hands.inReach(lever)) Hands.click(this, lever);
+			if (Boolean.TRUE.equals(running(ctx, lever)) && Hands.inReach(lever)) Hands.click(this, lever);
 		}
 		phase = Phase.DONE;
 	}
