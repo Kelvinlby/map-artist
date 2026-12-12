@@ -195,6 +195,7 @@ export class Dispatcher {
       const st = agent.status;
       // only agents with a platform in their own config take tasks; the website never learns where it is
       if (busyAgents.has(agent.id) || agent.link !== 'online' || !st || !st.platform || !st.connection.online || !st.player) continue;
+      if (st.account?.swap) continue; // swapping accounts: the old account is giving a task back or the new one signs in
       if (st.task && !TERMINAL.has(st.task.state)) {
         // a task of ours that is no longer assigned to this agent (it went back to the queue): stop it
         if (TASK_ID.test(st.task.id)) this.hub.cancelTask(agent.id).catch(() => {});

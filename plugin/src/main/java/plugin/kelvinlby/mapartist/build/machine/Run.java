@@ -103,6 +103,10 @@ final class Run {
 	/** RESTOCK / PLAN: container transfers to make in order, and the next one. */
 	List<Map.Entry<plugin.kelvinlby.mapartist.navigate.geom.BlockPos, Map<String, Integer>>> transfers;
 	int transferIndex;
+
+	/** HANDOVER (account swap): completed when the account has given the task back; whether carried blocks are the task's. */
+	java.util.concurrent.CompletableFuture<Void> handover;
+	boolean handoverBlocks;
 	/** SERVICE_STOP: the need being handled, and how many were handled in this stop. */
 	plugin.kelvinlby.mapartist.build.service.Need depotNeed;
 	int depotHandled;

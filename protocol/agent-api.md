@@ -94,6 +94,8 @@ Snapshot of runtime state.
   - `mapId`: the map item's id once created, else `null`.
   - `paused`: `null`, or `{"reason", "item"}` while paused; `item` is the missing item id for a supply pause, else `null`.
   - `metersWalked`: horizontal distance the bot moved during the task, in blocks (teleports and respawns not counted).
+- `player.uuid` is the player's profile UUID (with dashes); agents older than this addition omit it.
+- `account` is the Minecraft account and a swap in progress (see [Account](#account)); agents without account swapping omit it.
 - `inventory` is `null` while offline or when the agent cannot run tasks. `items`: count by item id (blocks, maps, panes...). `tools`: every tool carried, with durability left. `food`: food items carried. `totem`: a totem is in the offhand. The scheduler uses it to send supplies before a `PAUSED(supply)` happens. Agents older than this addition omit the field.
 
 ### `GET /v2/settings`, `PUT /v2/settings`
@@ -177,6 +179,56 @@ pixels not drawn yet are `0`. `404` while there is no task or the task has no ma
 ### `POST /v2/task/release-control`
 
 Turns the agent's control lock off without stopping the task, so a player can log in and take over the account. The task pauses (`paused` event) while a player controls the account and resumes when control is locked again. `204`; `503` when the agent cannot run tasks.
+
+### Account
+
+The agent plays as ZenithProxy's own account, signed in by ZenithProxy's own Microsoft **device-code** login. Tokens
+stay in ZenithProxy's auth cache (`mc_auth_cache.json`) on the agent's machine and **never cross this API**: no route
+takes or returns a token. What crosses it is the sign-in link and code a person types on Microsoft's site.
+
+`status.account`:
+
+```json
+{"uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5", "name": "Steve", "signedIn": true,
+ "swap": {"state": "LOGIN", "logout": false,
+          "login": {"url": "https://www.microsoft.com/link?otc=ABCD1234", "verificationUri": "https://www.microsoft.com/link", "code": "ABCD1234", "expiresAt": 1765400000000}},
+ "error": null}
+```
+
+| field | meaning |
+|---|---|
+| `uuid` | profile UUID while online, else `null` |
+| `name` | the account's player name while signed in, else `null` |
+| `signedIn` | ZenithProxy has an account to log in with (`false` after a logout or a failed login) |
+| `swap` | `null`, or the swap under way: `state` `HANDOVER` (the account gives a running task back), `RECONNECT` (signing out), `LOGIN` (waiting for a sign-in); `logout` for a logout (no `LOGIN` follows); `login` once ZenithProxy has a device code, else `null` |
+| `error` | why the last swap or login failed, else `null` |
+
+#### `POST /v2/account/swap`
+
+Swaps the account. `202` with `status.account`; `409` while a swap is under way; `503` when the agent cannot swap.
+
+1. `HANDOVER`: a running task is given back (doc/build-state-machine.md §6.6): the map goes into the product chest,
+   the task's blocks into their restock chests, tools and food back, the account's own items back from the dump
+   chest, modules restored, control unlocked. The task waits `PAUSED` with reason `account swap`. Offline, or with the
+   module off, nothing is given back (the account keeps what it carries). At most 10 minutes.
+2. `RECONNECT`: a manual disconnect (ZenithProxy's AutoReconnect stays out), the auth cache cleared (always: no
+   account is kept for later), the device-code login type. Accounts ZenithProxy's whitelist auto-added for the old
+   account are removed again, so a former account cannot connect to the proxy.
+3. `LOGIN`: ZenithProxy connects and asks for a device code; `swap.login` shows it until someone signs in or it
+   expires (ZenithProxy tries up to 3 codes). On success the new account is online and the task resumes with it:
+   `VALIDATE` (it waits `PAUSED(account away from the platform)` while the account is not in the overworld within 160
+   blocks of the yard), the whole `PREPARE` with the map taken from the product chest, then the build from the map
+   bytes. On failure `error` is set and the agent stays offline with no account.
+
+#### `DELETE /v2/account/swap`
+
+Cancels a swap. In `HANDOVER` the handover finishes and the same account carries the task on; in `LOGIN` the login is
+cancelled and the agent stays offline with no account. `204`; `409` during `RECONNECT` (try again a moment later).
+
+#### `POST /v2/account/logout`
+
+A swap without `LOGIN`: the task is given back and the account signed out; the agent stays offline. `202` with
+`status.account`; `409` while a swap is under way.
 
 ### `GET /v2/events`
 

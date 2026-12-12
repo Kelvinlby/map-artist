@@ -10,6 +10,7 @@ import type { LiveAgent, Me } from '../../shared/website-api.ts';
 import { api, errorText } from '../api.ts';
 import { useBlueprints, paintMap, RGBA } from './blueprints.ts';
 import { phaseOf, TERMINAL } from './phases.ts';
+import { AccountPanel, PlayerHead } from './AgentAccount.tsx';
 import { Icon, timeAgo, toast } from './ui.tsx';
 
 /** Platform view, relative to the cell's center: x in [-66, 66), z in [-66, 194): the cell, the north strip, the lane to row 255. */
@@ -52,7 +53,7 @@ export function AgentCard({ agent: a, map, me }: Props) {
   return (
     <div className="card agent-card">
       <div className="agent-top">
-        <span className="avatar" style={{ borderRadius: 9 }}>{a.name.slice(0, 1)}</span>
+        <PlayerHead uuid={a.status?.account?.uuid ?? p?.uuid} fallback={a.name} size={30} />
         <div className="grow" style={{ minWidth: 0 }}>
           <div className="name">{a.name}</div>
           <div className="tiny faint">
@@ -87,6 +88,7 @@ export function AgentCard({ agent: a, map, me }: Props) {
           </div>
         </div>
       </div>
+      <AccountPanel agent={a} me={me} />
       <div className="agent-foot">
         <div className="kv">
           {p && <span>HP <b>{p.health ?? '?'}</b></span>}
@@ -197,10 +199,11 @@ function WorldView({ agent: a, colors, blueprint }: { agent: LiveAgent; colors: 
     g.fillRect(0, 0, W, H);
     if (a.status && !a.status.platform) {
       g.fillStyle = col.text;
-      g.font = '12px system-ui, sans-serif';
       g.textAlign = 'center';
-      g.fillText('No platform configured', W / 2, H / 2 - 8);
-      g.fillText('Set platform in the agent\'s config.json', W / 2, H / 2 + 10);
+      g.font = '600 12px system-ui, sans-serif';
+      g.fillText('No platform', W / 2, H / 2 - 16);
+      g.font = '11px system-ui, sans-serif';
+      ['Set it in the', "agent's config.json"].forEach((line, i) => g.fillText(line, W / 2, H / 2 + 4 + 15 * i));
       return;
     }
     // screen position of a block relative to the cell's center (x east, z south)

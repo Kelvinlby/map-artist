@@ -81,6 +81,10 @@ final class Resume {
 			return;
 		}
 		int[] slots = MapView.slotsWith(rec.mapId);
+		if (slots.length == 0 && rec.mapHandedOver) {
+			done(r, State.DUMP_INVENTORY); // an account swap left the map in the product chest: PREPARE fetches it
+			return;
+		}
 		if (slots.length == 0) {
 			if (rec.deathPos != null) {
 				r.resumeStage = 2;

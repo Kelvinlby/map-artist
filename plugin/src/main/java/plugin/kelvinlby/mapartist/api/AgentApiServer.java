@@ -49,6 +49,9 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  *   <li>{@code GET /v2/settings}, {@code PUT /v2/settings} - website-editable settings, saved immediately</li>
  *   <li>{@code PUT /v2/task}, {@code DELETE /v2/task}, {@code POST /v2/task/release-control}, {@code GET /v2/task/map} - the build task</li>
  *   <li>{@code GET /v2/events} - Server-Sent Events stream of status, settings and task events</li>
+ *   <li>{@code POST /v2/account/swap}, {@code DELETE /v2/account/swap}, {@code POST /v2/account/logout} - account swap
+ *   through ZenithProxy's own device-code login ({@link plugin.kelvinlby.mapartist.account.AccountSwap}); no token is
+ *   ever sent or returned</li>
  * </ul>
  * No route carries a world coordinate: the platform lives only in the local config ({@link plugin.kelvinlby.mapartist.build.Yard}).
  */
@@ -89,6 +92,8 @@ public final class AgentApiServer {
         server.createContext(P + "/task/map", ex -> handle(ex, "GET", this::taskMap));
         server.createContext(P + "/task", this::task);
         server.createContext(P + "/events", ex -> handle(ex, "GET", this::events));
+        server.createContext(P + "/account/swap", this::accountSwap);
+        server.createContext(P + "/account/logout", ex -> handle(ex, "POST", e -> accountStart(e, true)));
         server.createContext("/", ex -> handle(ex, null, e -> sendJson(e, 404, error("Not found"))));
         server.start();
         tasks(); // registers the task listener if the runner already exists
@@ -170,6 +175,33 @@ public final class AgentApiServer {
             }
             sendJson(e, 200, GSON.toJson(runner.status()));
         });
+    }
+
+    /** POST starts a swap (202 with status.account, 409 while one runs); DELETE cancels it (204, 409 when it cannot be). */
+    private void accountSwap(HttpExchange ex) {
+        if ("DELETE".equals(ex.getRequestMethod())) {
+            handle(ex, "DELETE", e -> {
+                var swap = MapArtistPlugin.ACCOUNTS;
+                if (swap == null) { sendJson(e, 503, error("Account swapping is not available")); return; }
+                if (swap.cancel()) sendEmpty(e, 204);
+                else sendJson(e, 409, error("The account is reconnecting; try again in a moment"));
+            });
+            return;
+        }
+        handle(ex, "POST", e -> accountStart(e, false));
+    }
+
+    private void accountStart(HttpExchange ex, boolean logout) throws IOException {
+        var swap = MapArtistPlugin.ACCOUNTS;
+        if (swap == null) { sendJson(ex, 503, error("Account swapping is not available")); return; }
+        try {
+            if (logout) swap.logout();
+            else swap.swap();
+        } catch (IllegalStateException busy) {
+            sendJson(ex, 409, error(busy.getMessage()));
+            return;
+        }
+        sendJson(ex, 202, swap.status().toString());
     }
 
     /** The colors of the current task's map, as ZenithProxy's map cache holds them; 404 while there is none. */
@@ -299,6 +331,8 @@ public final class AgentApiServer {
         TaskRunner runner = tasks();
         obj.add("task", runner != null ? tree(runner.status()) : JsonNull.INSTANCE);
         obj.add("inventory", runner != null ? tree(runner.inventory()) : JsonNull.INSTANCE);
+        var swap = MapArtistPlugin.ACCOUNTS;
+        if (swap != null) obj.add("account", swap.status());
         return obj;
     }
 
@@ -306,6 +340,7 @@ public final class AgentApiServer {
         var p = new JsonObject();
         var profile = CACHE.getProfileCache().getProfile();
         p.addProperty("username", profile != null ? profile.getName() : null);
+        p.addProperty("uuid", profile != null && profile.getId() != null ? profile.getId().toString() : null);
         var worldName = CACHE.getChunkCache().getWorldName();
         p.addProperty("dimension", worldName != null ? worldName.asString() : null);
         var self = CACHE.getPlayerCache().getThePlayer();

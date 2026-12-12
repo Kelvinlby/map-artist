@@ -25,6 +25,12 @@ public class MapArtistConfig {
     public Settings settings = new Settings();
 
     /**
+     * Local: UUIDs ZenithProxy's whitelist auto-added when an account was swapped in ({@code account.AccountSwap}). They
+     * are removed from the whitelist when that account is swapped out, so it cannot connect and control the next one.
+     */
+    public java.util.List<String> autoWhitelisted = new java.util.ArrayList<>();
+
+    /**
      * The fixed site every task of this agent is built on: the map cell, its floor, and the station yard derived from them
      * (doc/platform.md §2, {@code build.Yard}). Only edited in the file, with ZenithProxy stopped.
      */

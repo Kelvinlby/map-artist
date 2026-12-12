@@ -27,6 +27,17 @@ export interface AgentView {
   settings: AgentSettings | null;
   /** The agent's most recent task events, oldest first. Kept in memory only. */
   taskEvents: TaskEventRecord[];
+  /** Whose Minecraft account the agent plays as, and who started a swap under way (account swaps through the website). */
+  account?: AgentAccountView;
+}
+
+export interface AgentAccountView {
+  /** The website user whose account is on the agent; null when unknown (the agent's own account). */
+  ownerId: number | null;
+  ownerName: string | null;
+  /** The user who started the swap under way, or null. Only they get `status.account.swap.login`. */
+  swapBy: number | null;
+  swapByName: string | null;
 }
 
 /** A task event as received by the website. */

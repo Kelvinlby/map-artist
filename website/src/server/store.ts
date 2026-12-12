@@ -78,6 +78,20 @@ export interface TaskRecord {
   colors: number;
 }
 
+/** Who the account on an agent belongs to (account swaps through the website), and a swap a user started. */
+export interface AgentAccountRecord {
+  agentId: number;
+  /** The user whose account the agent plays as; null when unknown (the agent's own account, or its owner was deleted). */
+  ownerId: number | null;
+  ownerName: string | null;
+  uuid: string | null;
+  name: string | null;
+  /** The user who started the swap under way, or null. Only they see the sign-in link. */
+  swapBy: number | null;
+  swapByName: string | null;
+  swapAt: number | null;
+}
+
 const MIGRATIONS: string[] = [
   `CREATE TABLE agents (
      id INTEGER PRIMARY KEY,
@@ -165,6 +179,15 @@ const MIGRATIONS: string[] = [
    ALTER TABLE agents DROP COLUMN cell_b;
    ALTER TABLE agents DROP COLUMN ground_y;
    ALTER TABLE agents DROP COLUMN xp_bath;`,
+  // account swaps: whose Minecraft account each agent plays as (no tokens: the agent's ZenithProxy keeps those)
+  `CREATE TABLE agent_accounts (
+     agent_id INTEGER PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+     owner_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+     uuid TEXT,
+     name TEXT,
+     swap_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+     swap_at INTEGER
+   );`,
 ];
 
 type Row = Record<string, SQLInputValue>;
@@ -460,9 +483,43 @@ export class Store {
     if (sets.length) this.run(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`, ...values, id);
   }
 
+  // ---- agent accounts ----
+
+  agentAccounts(): AgentAccountRecord[] {
+    return this.all(
+      `SELECT a.*, o.username AS owner_name, s.username AS swap_by_name FROM agent_accounts a
+       LEFT JOIN users o ON o.id = a.owner_id LEFT JOIN users s ON s.id = a.swap_by`,
+    ).map(toAgentAccount);
+  }
+
+  agentAccount(agentId: number): AgentAccountRecord | null {
+    return this.agentAccounts().find((a) => a.agentId === agentId) ?? null;
+  }
+
+  /** Writes the given fields of the agent's row (creating it). */
+  setAgentAccount(agentId: number, change: Partial<Pick<AgentAccountRecord, 'ownerId' | 'uuid' | 'name' | 'swapBy' | 'swapAt'>>): void {
+    const cur = this.agentAccount(agentId);
+    const v = { ownerId: cur?.ownerId ?? null, uuid: cur?.uuid ?? null, name: cur?.name ?? null, swapBy: cur?.swapBy ?? null, swapAt: cur?.swapAt ?? null, ...change };
+    this.run(
+      `INSERT INTO agent_accounts (agent_id, owner_id, uuid, name, swap_by, swap_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(agent_id) DO UPDATE SET owner_id = excluded.owner_id, uuid = excluded.uuid, name = excluded.name,
+       swap_by = excluded.swap_by, swap_at = excluded.swap_at`,
+      agentId, v.ownerId, v.uuid, v.name, v.swapBy, v.swapAt,
+    );
+  }
+
   close(): void {
     this.db.close();
   }
+}
+
+function toAgentAccount(r: Row): AgentAccountRecord {
+  const n = (v: SQLInputValue | undefined) => (v === null || v === undefined ? null : Number(v));
+  const s = (v: SQLInputValue | undefined) => (v === null || v === undefined ? null : String(v));
+  return {
+    agentId: Number(r.agent_id), ownerId: n(r.owner_id), ownerName: s(r.owner_name), uuid: s(r.uuid), name: s(r.name),
+    swapBy: n(r.swap_by), swapByName: s(r.swap_by_name), swapAt: n(r.swap_at),
+  };
 }
 
 function toAgent(r: Row): AgentRecord {

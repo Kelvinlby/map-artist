@@ -384,6 +384,28 @@ Safe points:
 
 The lane, about 20 blocks south of the map's south edge. It is outside the sampled area, on the way to everything, and clear of the band.
 
+### 6.6 Account swap (HANDOVER)
+
+The website can swap the account the agent plays as (protocol/agent-api.md, Account). The account logged in gives a
+running task back first, so that the next account finds everything in the stations (`build/machine/Handover.java`):
+
+| step | does |
+|---|---|
+| stop | deselect, walk cancelled, the activity and service aborted (in `HOLD`, the hold is aborted) |
+| map | the unlocked map goes into `productChest` (`mapHandedOver` in `task.json`); a locked map not delivered yet is delivered |
+| blocks | the carried blocks go back by type into their restock chests (`dumpChest` for anything without one). Skipped when the swap comes before `DUMP_INVENTORY` ran: the blocks carried then are the account's own |
+| restore | `RESTORE`: tools and food back, the account's own items back, modules restored, control unlocked |
+| wait | `PAUSED(account swap)` until the swap is over and the next account is online |
+
+A failing step is reported (`warning`) and skipped: the swap goes on. A disconnect during the handover ends it where it
+is. Offline or with the module off, nothing is given back.
+
+The next account resumes through `VALIDATE` and the whole `PREPARE`: it dumps its own items, takes the kit, and
+`FETCH_MAP` takes the task's map (by its map id) from `productChest` instead of an empty map; `CREATE_MAP` is skipped
+(the map exists) and the build goes on from the map bytes (§7). An account that logs in away from the platform (not in
+the overworld, or more than 160 blocks from `dumpChest`) waits `PAUSED(account away from the platform)`, rechecked
+every 30 s. A locked map delivered by the handover goes straight to `CLEANUP`.
+
 ## 7. Persistence and resume
 
 `task.json`, written atomically on every state change and at least every 5 s while running. It holds:

@@ -70,6 +70,9 @@ export const api = {
   putSettings: (id: number, settings: AgentSettings) => call<AgentSettings>('PUT', `/agents/${id}/settings`, settings),
   cancelTask: (id: number) => call<void>('DELETE', `/agents/${id}/task`),
   releaseControl: (id: number) => call<void>('POST', `/agents/${id}/task/release-control`),
+  swapAccount: (id: number) => call<void>('POST', `/agents/${id}/account/swap`, {}),
+  cancelAccountSwap: (id: number) => call<void>('DELETE', `/agents/${id}/account/swap`),
+  logoutAccount: (id: number) => call<void>('POST', `/agents/${id}/account/logout`, {}),
 
   queue: () => call<QueueView>('GET', '/queue'),
   addProject: (p: NewProject) => call<{ id: number }>('POST', '/projects', p),

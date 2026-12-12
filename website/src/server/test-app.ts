@@ -1,6 +1,7 @@
 /** Test harness: the whole API on an in-memory database, with helpers to sign in and call it like the browser does. */
 
 import { createApi } from './api.ts';
+import { AgentAccounts } from './agents/agent-accounts.ts';
 import { AgentHub } from './agents/agent-hub.ts';
 import { Auth, newWebauthnId } from './auth/auth.ts';
 import { hashPassword } from './auth/password.ts';
@@ -19,7 +20,8 @@ export function testApp() {
   const auth = new Auth(store, settings);
   const dispatcher = new Dispatcher(store, hub);
   const live = new LiveTracker(hub, store, dispatcher);
-  const api = createApi({ settings, store, hub, auth, dispatcher, live });
+  const accounts = new AgentAccounts(store, hub);
+  const api = createApi({ settings, store, hub, auth, dispatcher, live, accounts });
 
   async function addUser(username: string, password: string, role: Role = 'user') {
     return store.addUser({ username, passwordHash: await hashPassword(password), role, disabled: false, webauthnId: newWebauthnId(), createdAt: Date.now() });
@@ -66,5 +68,5 @@ export function testApp() {
     store.close();
   }
 
-  return { settings, store, hub, auth, dispatcher, live, api, addUser, client, close };
+  return { settings, store, hub, auth, dispatcher, live, accounts, api, addUser, client, close };
 }

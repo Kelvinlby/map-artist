@@ -23,6 +23,7 @@ import {
 } from '../shared/website-api.ts';
 import { AgentHttpError } from './agents/agent-client.ts';
 import type { AgentHub } from './agents/agent-hub.ts';
+import { AccountError, type AgentAccounts } from './agents/agent-accounts.ts';
 import { validateBuildTask } from './agents/build-task.ts';
 import { Auth, newWebauthnId, SESSION_MAX_MS, UserError, type Authenticated } from './auth/auth.ts';
 import { checkPasswordPolicy, generatePassword, hashPassword } from './auth/password.ts';
@@ -40,6 +41,7 @@ export interface ApiDeps {
   auth: Auth;
   dispatcher: Dispatcher;
   live: LiveTracker;
+  accounts: AgentAccounts;
 }
 
 type Env = { Variables: { auth: Authenticated } };
@@ -52,7 +54,7 @@ export function cookieName(settings: Settings): string {
 }
 
 export function createApi(deps: ApiDeps): Hono<Env> {
-  const { settings, store, hub, auth, dispatcher, live } = deps;
+  const { settings, store, hub, auth, dispatcher, live, accounts } = deps;
   const api = new Hono<Env>();
   const COOKIE = cookieName(settings);
   const ip = (c: Context) => clientIp(c, settings);
@@ -197,6 +199,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
   api.get('/live', (c) => {
     const admin = c.var.auth.user.role === 'admin';
+    const viewer = { id: c.var.auth.user.id, role: c.var.auth.user.role };
     const tokenHash = c.var.auth.session.tokenHash;
     return streamSSE(c, async (stream) => {
       const queue: { event: string; data: string }[] = [];
@@ -213,9 +216,9 @@ export function createApi(deps: ApiDeps): Hono<Env> {
       };
       push('queue', { version: dispatcher.version });
       for (const m of live.maps()) if (m.colors) push('map', m);
-      push('agents', live.agents(admin));
+      push('agents', accounts.decorate(live.agents(admin), viewer));
       const unsubscribe = live.subscribe({
-        agents: (agents: LiveAgent[]) => push('agents', admin ? agents : agents.map((a) => ({ ...a, url: null }))),
+        agents: (agents: LiveAgent[]) => push('agents', accounts.decorate(admin ? agents : agents.map((a) => ({ ...a, url: null })), viewer)),
         map: (m: LiveMap) => push('map', m),
       });
       const offQueue = dispatcher.onChange((version) => push('queue', { version }));
@@ -248,7 +251,36 @@ export function createApi(deps: ApiDeps): Hono<Env> {
 
   // ---- agents ----
 
-  api.get('/agents', (c) => c.json(hub.list(c.var.auth.user.role === 'admin')));
+  api.get('/agents', (c) => {
+    const u = c.var.auth.user;
+    return c.json(accounts.decorate(hub.list(u.role === 'admin'), { id: u.id, role: u.role }));
+  });
+
+  // ---- account swap (the agent's ZenithProxy signs accounts in; no token ever reaches the website) ----
+
+  const accountAction = (event: string, f: (viewer: { id: number; role: Role }, agentId: number) => Promise<void>, status: 202 | 204) =>
+    async (c: Context<Env>) => {
+      const id = Number(c.req.param('id'));
+      const u = c.var.auth.user;
+      try {
+        await f({ id: u.id, role: u.role }, id);
+      } catch (e) {
+        if (e instanceof AccountError) return fail(c, e.status, e.message);
+        return agentFailure(c, e);
+      }
+      audit(c, event, String(id));
+      return c.body(null, status);
+    };
+
+  api.post('/agents/:id/account/swap', accountAction('agent.account.swap', (v, id) => accounts.swap(v, id), 202));
+  api.delete('/agents/:id/account/swap', accountAction('agent.account.swap.cancelled', (v, id) => accounts.cancel(v, id), 204));
+  api.post('/agents/:id/account/logout', accountAction('agent.account.logout', (v, id) => accounts.logout(v, id), 202));
+
+  api.get('/heads/:uuid', async (c) => {
+    const png = await accounts.skin(c.req.param('uuid').toLowerCase());
+    if (!png) return fail(c, 404, 'No skin');
+    return c.body(new Uint8Array(png), 200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=1800' });
+  });
 
   api.post('/agents', requireAdmin, async (c) => {
     const agent = parseNewAgent(await readJson(c));

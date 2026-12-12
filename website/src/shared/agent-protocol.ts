@@ -36,6 +36,8 @@ export interface AgentConnection {
 
 export interface AgentPlayer {
   username: string | null;
+  /** The player's profile UUID (with dashes). Absent from older agents. */
+  uuid?: string | null;
   dimension: string | null;
   health: number | null;
   food: number | null;
@@ -54,6 +56,46 @@ export interface AgentStatus {
   task: TaskStatus | null;
   /** Inventory summary; null while offline or when the agent cannot run tasks. Absent from older agents. */
   inventory?: InventoryStatus | null;
+  /** The Minecraft account and a swap in progress. Absent from agents without account swapping. */
+  account?: AgentAccount;
+}
+
+// ---- account ----
+
+/**
+ * `status.account`. The account is ZenithProxy's own, signed in by ZenithProxy's Microsoft device-code login on the
+ * agent: no token ever crosses the API, only the link and code the person signing in uses.
+ */
+export interface AgentAccount {
+  /** Profile UUID (with dashes) while online; null otherwise. */
+  uuid: string | null;
+  /** The account's player name, while signed in. */
+  name: string | null;
+  /** ZenithProxy has an account to log in with (false after a logout or a failed login). */
+  signedIn: boolean;
+  /** A swap in progress, or null. */
+  swap: AccountSwapState | null;
+  /** Why the last swap failed, or null. */
+  error: string | null;
+}
+
+export interface AccountSwapState {
+  /** HANDOVER: the old account gives the task back; RECONNECT: signing out; LOGIN: waiting for the new account's sign-in. */
+  state: 'HANDOVER' | 'RECONNECT' | 'LOGIN';
+  /** A logout: no LOGIN follows. */
+  logout: boolean;
+  /** In LOGIN, once ZenithProxy has a device code: where to sign in. */
+  login: AccountLogin | null;
+}
+
+export interface AccountLogin {
+  /** Sign-in link with the code filled in. */
+  url: string;
+  /** Sign-in page without the code (https://www.microsoft.com/link). */
+  verificationUri: string;
+  code: string;
+  /** Epoch millis. */
+  expiresAt: number;
 }
 
 // ---- tasks ----

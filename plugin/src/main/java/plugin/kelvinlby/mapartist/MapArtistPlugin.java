@@ -36,6 +36,8 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
     public static plugin.kelvinlby.mapartist.build.TaskRunner TASKS;
     /** The same machine as {@link #TASKS}, for the module (ticks, enabled state); null if it could not be created. */
     public static BuildMachine MACHINE;
+    /** Account swap (ZenithProxy's own device-code login); null if it could not be created. */
+    public static plugin.kelvinlby.mapartist.account.AccountSwap ACCOUNTS;
 
     @Override
     public void onLoad(PluginAPI pluginAPI) {
@@ -63,6 +65,11 @@ public class MapArtistPlugin implements ZenithProxyPlugin {
             MACHINE.loadStored();
         } catch (Exception e) {
             LOG.error("Failed to create the build machine; tasks are unavailable", e);
+        }
+        try {
+            ACCOUNTS = new plugin.kelvinlby.mapartist.account.AccountSwap();
+        } catch (Exception e) {
+            LOG.error("Failed to set up account swapping", e);
         }
         pluginAPI.registerModule(new MapArtistModule());
         WalkLab.startIfAsked(WALKER);

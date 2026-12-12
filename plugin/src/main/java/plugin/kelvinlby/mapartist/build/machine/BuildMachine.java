@@ -56,6 +56,8 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  */
 public final class BuildMachine implements TaskRunner {
 	private static final long RECHECK_MS = 30_000, RESTART_RECHECK_MS = 5 * 60_000;
+	/** Pause reason while the account is swapped: resumes once the swap is over and the (new) account is online. */
+	public static final String ACCOUNT_SWAP = "account swap";
 
 	private final TaskStore store;
 	private TickClock clock;
@@ -176,6 +178,11 @@ public final class BuildMachine implements TaskRunner {
 				LOG.error("MapArtist: could not re-apply the control lock", e);
 			}
 		}
+		if (rec.state == State.HANDOVER) {
+			rec.state = State.PAUSED; // a restart mid-handover: what is left is given back by the next RESTORE
+			rec.pausedReason = ACCOUNT_SWAP;
+			rec.pausedItem = null;
+		}
 		if (rec.state != State.PAUSED || rec.pausedReason == null) {
 			rec.state = State.PAUSED;
 			rec.pausedReason = "offline";
@@ -232,7 +239,60 @@ public final class BuildMachine implements TaskRunner {
 		Run r = run;
 		if (r == null || r.record.state.terminal()) return;
 		LOG.info("MapArtist: cancel requested for task {}", r.record.task.taskId);
+		var f = r.handover;
+		r.handover = null;
 		EndPhase.beginCancel(r);
+		if (f != null) f.complete(null);
+	}
+
+	@Override
+	public synchronized java.util.concurrent.CompletableFuture<Void> handover() {
+		Run r = run;
+		var done = java.util.concurrent.CompletableFuture.<Void>completedFuture(null);
+		if (r == null || r.record.state.terminal()) return done;
+		TaskRecord rec = r.record;
+		if (rec.state == State.HANDOVER && r.handover != null) return r.handover;
+		boolean paused = rec.state == State.PAUSED;
+		if (!enabled || !Game.online() || !restorePending(rec)) {
+			// nothing to give back, or no ticks to do it with (module off) (offline: the account keeps what it carries; the next one restarts the map if needed)
+			if (!paused) pause(r, ACCOUNT_SWAP, null);
+			else {
+				r.resuming = false;
+				rec.pausedReason = ACCOUNT_SWAP;
+				rec.pausedItem = null;
+				save(r);
+			}
+			if (!Game.online() && rec.mapId != null) LOG.warn("MapArtist: account swap while offline: the map stays with the old account");
+			return done;
+		}
+		LOG.info("MapArtist: handing task {} over for an account swap (was {})", rec.task.taskId, stateName(rec.state));
+		if (rec.state == State.HOLD) HoldStep.abort(r);
+		r.abortActivity();
+		r.abortService();
+		r.resuming = false;
+		r.createMapUse = false;
+		// before DUMP_INVENTORY ran, the blocks carried are the account's own: they go nowhere
+		r.handoverBlocks = paused || rec.state.ordinal() > State.DUMP_INVENTORY.ordinal();
+		r.handover = new java.util.concurrent.CompletableFuture<>();
+		go(r, State.HANDOVER);
+		return r.handover;
+	}
+
+	/** End of HANDOVER: the task waits PAUSED(account swap) for the next account; {@code problem} is reported when not null. */
+	void handoverDone(Run r, String problem) {
+		TaskRecord rec = r.record;
+		if (problem != null) emit(r, "warning", "handover: " + problem, null);
+		rec.loadIndex = 0;
+		rec.holdRow = -1;
+		// the next account dumps and records its own items at its PREPARE
+		if (!restorePending(rec)) rec.originalItems = new java.util.ArrayList<>();
+		r.clearTrip();
+		r.restoreStage = 0;
+		var f = r.handover;
+		r.handover = null;
+		rec.state = State.TO_LANE; // any running state: pause() records the pause from there
+		pause(r, ACCOUNT_SWAP, null);
+		if (f != null) f.complete(null);
 	}
 
 	@Override
@@ -368,6 +428,7 @@ public final class BuildMachine implements TaskRunner {
 			case HOLD -> HoldStep.tick(r);
 			case VERIFY -> VerifyStep.tick(r);
 			case FINAL_VERIFY, LOCK_MAP, DELIVER, CLEANUP, RESTORE -> EndPhase.tick(r);
+			case HANDOVER -> Handover.tick(r);
 			default -> { }
 		}
 	}
@@ -422,6 +483,11 @@ public final class BuildMachine implements TaskRunner {
 			startResume(r);
 			return;
 		}
+		if (reason.equals(ACCOUNT_SWAP)) {
+			var swap = MapArtistPlugin.ACCOUNTS;
+			if ((swap == null || !swap.swapping()) && Game.online()) startResume(r);
+			return;
+		}
 		long wait = reason.startsWith("server restarting") ? RESTART_RECHECK_MS : RECHECK_MS;
 		if (System.currentTimeMillis() - r.pausedAtMs >= wait) startResume(r);
 	}
@@ -470,6 +536,10 @@ public final class BuildMachine implements TaskRunner {
 	}
 
 	void pause(Run r, String reason, String item) {
+		if (r.record.state == State.HANDOVER && r.handover != null) {
+			handoverDone(r, reason); // a step of the handover failed: the swap goes on
+			return;
+		}
 		if (r.record.state.terminal()) {
 			LOG.warn("MapArtist: pause '{}' ignored in {}", reason, r.record.state);
 			return;
@@ -639,6 +709,10 @@ public final class BuildMachine implements TaskRunner {
 		}
 		if (r.record.state.terminal()) {
 			r.abortActivity();
+			return;
+		}
+		if (r.record.state == State.HANDOVER) {
+			handoverDone(r, "disconnected before the task was given back");
 			return;
 		}
 		if (r.record.state != State.PAUSED) {

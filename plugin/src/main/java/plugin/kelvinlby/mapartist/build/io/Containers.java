@@ -114,7 +114,15 @@ public final class Containers {
 	 */
 	public static Transfer take(BlockPos container, Predicate<String> itemIds, ToIntFunction<Integer> best,
 								int count, int toSlot) {
-		return new Take(container, itemIds, best, count, toSlot);
+		return new Take(container, itemIds, best, count, toSlot, null);
+	}
+
+	/** Take the filled map with this map id (not any other filled map in the container) into a player slot. */
+	public static Transfer takeMap(BlockPos container, int mapId, int toSlot) {
+		return new Take(container, Items.FILLED_MAP::equals, null, 1, toSlot, s -> {
+			Integer id = Items.mapId(s);
+			return id != null && id == mapId;
+		});
 	}
 
 	/** Put the stack in a player slot into the container. Explicit, so it may move a protected item (DELIVER puts the map). */
@@ -314,14 +322,16 @@ public final class Containers {
 
 	private static final class Take extends ContainerOp {
 		private final Predicate<String> test;
+		private final Predicate<ItemStack> stackTest;
 		private final ToIntFunction<Integer> best;
 		private final int count, toSlot;
 		private int src = -1;
 		private boolean taken;
 
-		Take(BlockPos pos, Predicate<String> test, ToIntFunction<Integer> best, int count, int toSlot) {
+		Take(BlockPos pos, Predicate<String> test, ToIntFunction<Integer> best, int count, int toSlot, Predicate<ItemStack> stackTest) {
 			super(pos);
 			this.test = test;
+			this.stackTest = stackTest;
 			this.best = best;
 			this.count = Math.max(1, count);
 			this.toSlot = toSlot;
@@ -338,7 +348,7 @@ public final class Containers {
 			List<Integer> candidates = new ArrayList<>();
 			for (int i = 0; i < top(); i++) {
 				String id = Items.id(topStack(i));
-				if (id != null && test.test(id)) candidates.add(i);
+				if (id != null && test.test(id) && (stackTest == null || stackTest.test(topStack(i)))) candidates.add(i);
 			}
 			if (candidates.isEmpty()) {
 				fail("no matching item in the container");

@@ -107,6 +107,21 @@ export class AgentClient {
     await this.request<void>(`${API_PREFIX}/task/release-control`, { method: 'POST' });
   }
 
+  /** POST /v2/account/swap: hand the task back, sign the account out, wait for a new sign-in. 409 while a swap runs. */
+  async accountSwap(): Promise<void> {
+    await this.request<unknown>(`${API_PREFIX}/account/swap`, { method: 'POST' });
+  }
+
+  /** DELETE /v2/account/swap: cancel a swap under way. */
+  async cancelAccountSwap(): Promise<void> {
+    await this.request<void>(`${API_PREFIX}/account/swap`, { method: 'DELETE' });
+  }
+
+  /** POST /v2/account/logout: hand the task back and sign the account out; the agent stays offline. */
+  async accountLogout(): Promise<void> {
+    await this.request<unknown>(`${API_PREFIX}/account/logout`, { method: 'POST' });
+  }
+
   async putSettings(settings: AgentSettings): Promise<AgentSettings> {
     this.settings = await this.request<AgentSettings>(`${API_PREFIX}/settings`, {
       method: 'PUT',

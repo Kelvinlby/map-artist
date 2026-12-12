@@ -31,6 +31,8 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
 /** VALIDATE and PREPARE (build-state-machine.md §1, §4.1): LOCK_CONTROL .. CREATE_MAP. Every step is idempotent. */
 final class PreparePhase {
 	static final String MAP = "minecraft:map", GLASS_PANE = "minecraft:glass_pane", TOTEM = "minecraft:totem_of_undying";
+	/** How far (horizontally) from the dump chest an account taking over a task may be: it walks the rest. */
+	static final double NEAR_PLATFORM = 160;
 
 	private PreparePhase() {}
 
@@ -60,7 +62,15 @@ final class PreparePhase {
 			r.fail("invalid task: " + String.join("; ", problems));
 			return;
 		}
-		if (!Game.overworld()) {
+		if (r.record.mapId != null || r.record.productMapId != null) {
+			// a task resumed by another account (account swap): that account logs in wherever it last was. Wait for
+			// it to be brought to the platform instead of failing a half-built map (rechecked every 30 s).
+			if (!Game.overworld() || t.dumpChest == null
+				|| Math.hypot(Game.x() - t.dumpChest.getX(), Game.z() - t.dumpChest.getZ()) > NEAR_PLATFORM) {
+				r.pause("account away from the platform", null);
+				return;
+			}
+		} else if (!Game.overworld()) {
 			r.fail("the bot is not in the overworld");
 			return;
 		}
@@ -151,6 +161,28 @@ final class PreparePhase {
 	}
 
 	private static void fetchMap(Run r) {
+		TaskRecord rec = r.record;
+		if (rec.productMapId != null && MapView.slotsWith(rec.productMapId).length == 0) {
+			r.go(State.CLEANUP); // locked and delivered before an account swap
+			return;
+		}
+		if (rec.mapId != null && rec.mapHandedOver && MapView.slotsWith(rec.mapId).length == 0) {
+			// an account swap put the task's map in the product chest: take that one, not an empty map
+			Status s = r.drive("fetch-task-map", () -> Containers.takeMap(rec.task.productChest, rec.mapId, Inventory.MAP));
+			if (s == Status.RUNNING) return;
+			if (MapView.slotsWith(rec.mapId).length > 0) {
+				rec.mapHandedOver = false;
+				r.save();
+				r.go(State.PLAN);
+			} else {
+				r.pause("task map not in the product chest" + (s == Status.FAILED ? " (" + r.finished.failure() + ")" : ""), null);
+			}
+			return;
+		}
+		if (rec.mapId != null && rec.mapHandedOver) {
+			rec.mapHandedOver = false;
+			r.save();
+		}
 		if (r.record.mapId != null || Game.emptyMaps(Inventory.MAP) > 0) {
 			r.go(State.PLAN);
 			return;

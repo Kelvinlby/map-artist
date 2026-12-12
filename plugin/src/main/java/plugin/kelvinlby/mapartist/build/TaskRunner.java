@@ -18,6 +18,14 @@ public interface TaskRunner {
 	/** Website "release control": turn ControlLock off without stopping the task (the task pauses until locked again). */
 	void releaseControl();
 
+	/**
+	 * Account swap: the logged-in account gives the task back (map to the product chest, blocks to their chests, kit
+	 * and its own items back, control unlocked) and the task waits {@code PAUSED(account swap)} until the next account
+	 * is online. The future completes when that is done, at once when there is nothing to give back (no task, a
+	 * terminal one, or offline). It never completes exceptionally.
+	 */
+	java.util.concurrent.CompletableFuture<Void> handover();
+
 	/** Null when there is no task (none started, or a terminal one cleared). */
 	TaskStatus status();
 

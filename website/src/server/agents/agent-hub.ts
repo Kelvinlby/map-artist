@@ -90,6 +90,25 @@ export class AgentHub {
     return true;
   }
 
+  /** Starts an account swap on the agent. Throws when there is no such agent or the agent refuses. */
+  async accountSwap(id: number): Promise<void> {
+    await this.client(id).accountSwap();
+  }
+
+  async cancelAccountSwap(id: number): Promise<void> {
+    await this.client(id).cancelAccountSwap();
+  }
+
+  async accountLogout(id: number): Promise<void> {
+    await this.client(id).accountLogout();
+  }
+
+  private client(id: number): AgentClient {
+    const c = this.clients.get(id);
+    if (!c) throw new Error('No such agent');
+    return c;
+  }
+
   /** Calls the listener for every task event from any agent. Returns a function that removes it. */
   onTaskEvent(listener: HubTaskEventListener): () => void {
     this.taskListeners.add(listener);

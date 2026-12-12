@@ -168,3 +168,21 @@ test('a passkey can only be added with the password', async () => {
   const login = await app.client().call('POST', '/auth/passkey/verify', { ceremony: 'nope', response: { id: 'x' } });
   assert.equal(login.status, 401);
 });
+
+test('account swap routes need a session and a reachable agent that supports them', async () => {
+  const anon = app.client();
+  assert.equal((await anon.call('POST', '/agents/1/account/swap', {})).status, 401);
+  assert.equal((await anon.call('GET', '/heads/00000000-0000-0000-0000-000000000000')).status, 401);
+  const c = app.client();
+  await c.login('alice', PW);
+  assert.equal((await c.call('POST', '/agents/9999/account/swap', {})).status, 404);
+  assert.equal((await c.call('POST', '/agents/9999/account/logout', {})).status, 404);
+  assert.equal((await c.call('DELETE', '/agents/9999/account/swap')).status, 404);
+  // an agent that is not reachable (nothing listens on its URL) cannot swap
+  const admin = app.client();
+  await admin.login('root', PW);
+  const r = await admin.call('POST', '/agents', { name: 'dead', url: 'http://127.0.0.1:9', token: 't' });
+  const { id } = (await r.json()) as AgentView;
+  assert.equal((await c.call('POST', `/agents/${id}/account/swap`, {})).status, 409);
+  assert.equal((await c.call('POST', '/agents/1/account/swap', {}, { Origin: 'https://evil.example' })).status, 403);
+});

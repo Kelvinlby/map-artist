@@ -6,6 +6,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { createApi } from './api.ts';
+import { AgentAccounts } from './agents/agent-accounts.ts';
 import { AgentHub } from './agents/agent-hub.ts';
 import { Auth } from './auth/auth.ts';
 import { securityHeaders } from './http.ts';
@@ -21,13 +22,15 @@ const hub = new AgentHub(store);
 const auth = new Auth(store, settings);
 const dispatcher = new Dispatcher(store, hub);
 const live = new LiveTracker(hub, store, dispatcher);
+const accounts = new AgentAccounts(store, hub);
 hub.start();
+accounts.start();
 dispatcher.start();
 live.start();
 
 const app = new Hono();
 app.use('*', securityHeaders(settings));
-app.route('/api', createApi({ settings, store, hub, auth, dispatcher, live }));
+app.route('/api', createApi({ settings, store, hub, auth, dispatcher, live, accounts }));
 app.get('/theme.css', (c) => c.body(themeCss(settings.accent), 200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-cache' }));
 if (existsSync(settings.webDir)) {
   const root = path.relative(process.cwd(), settings.webDir);
@@ -46,6 +49,7 @@ const server = serve({ fetch: app.fetch, hostname: settings.host, port: settings
 function shutdown(): void {
   dispatcher.stop();
   live.stop();
+  accounts.stop();
   auth.stop();
   hub.stop();
   server.close(() => {

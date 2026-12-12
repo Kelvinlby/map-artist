@@ -14,6 +14,10 @@
  * POST /v2/task/release-control (paused for 10 steps, then resumed). The player walks a platform like a real build
  * (doc/platform.md: yard, band, lane), relative to a cell it never reports; status shows only `task.metersWalked`.
  * GET /v2/task/map returns a map that fills in from north to south.
+ *
+ * Account swaps (POST/DELETE /v2/account/swap, POST /v2/account/logout) go through HANDOVER (the task pauses),
+ * RECONNECT and LOGIN with a fake device code; the fake sign-in completes by itself after `--login-steps` steps
+ * (default 8) as a new random player, and the task resumes.
  */
 
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -22,6 +26,7 @@ import { parseArgs } from 'node:util';
 import {
   BLUEPRINT_BYTES,
   PROTOCOL_VERSION,
+  type AgentAccount,
   type AgentSettings,
   type AgentStatus,
   type BuildTask,
@@ -40,6 +45,7 @@ const { values } = parseArgs({
     'status-ms': { type: 'string', default: '1000' },
     trips: { type: 'string', default: '4' },
     'no-platform': { type: 'boolean', default: false },
+    'login-steps': { type: 'string', default: '8' },
   },
 });
 const stepMs = Number(values['step-ms']);
@@ -51,16 +57,76 @@ const token = values.token!;
 const agentId = randomUUID();
 let settings: AgentSettings = { enabled: false, dropDespawnSeconds: 180 };
 const hasPlatform = !values['no-platform'];
+const loginSteps = Math.max(1, Number(values['login-steps']));
+
+// ---- fake account ----
+
+const account: AgentAccount = { uuid: randomUUID(), name: `mock_${port}`, signedIn: true, swap: null, error: null };
+let swapSteps = 0;
+
+function startSwap(logout: boolean): void {
+  account.swap = { state: 'HANDOVER', logout, login: null };
+  account.error = null;
+  swapSteps = 0;
+  if (task && !TERMINAL.has(task.status.state) && task.status.state !== 'PAUSED') {
+    task.before = task.status.state;
+    task.status.state = 'HANDOVER';
+  }
+}
+
+function stepSwap(): void {
+  const sw = account.swap;
+  if (!sw) return;
+  swapSteps++;
+  if (sw.state === 'HANDOVER' && swapSteps >= 3) {
+    if (task && task.status.state === 'HANDOVER') {
+      task.status.state = 'PAUSED';
+      task.status.paused = { reason: 'account swap', item: null };
+      emit('paused', 'account swap');
+    }
+    sw.state = 'RECONNECT';
+    account.signedIn = false;
+    account.uuid = null;
+    account.name = null;
+  } else if (sw.state === 'RECONNECT') {
+    if (sw.logout) {
+      account.swap = null;
+      return;
+    }
+    sw.state = 'LOGIN';
+    swapSteps = 0;
+    sw.login = { url: 'https://www.microsoft.com/link?otc=MOCK1234', verificationUri: 'https://www.microsoft.com/link', code: 'MOCK1234', expiresAt: Date.now() + 15 * 60_000 };
+  } else if (sw.state === 'LOGIN' && swapSteps >= loginSteps) {
+    account.swap = null;
+    account.signedIn = true;
+    account.uuid = randomUUID();
+    account.name = `mock_${Math.floor(Math.random() * 10000)}`;
+    resumeAfterSwap();
+  }
+}
+
+function resumeAfterSwap(): void {
+  if (task && task.status.state === 'PAUSED' && task.status.paused?.reason === 'account swap') {
+    task.status.paused = null;
+    task.status.state = task.before || 'VALIDATE';
+    emit('resumed', 'account swap');
+  }
+}
+
+function inGame(): boolean {
+  return account.signedIn && (account.swap === null || account.swap.state === 'HANDOVER');
+}
 
 function status(): AgentStatus {
   return {
     agentId,
     moduleEnabled: settings.enabled,
-    connection: { online: true, server: 'mock.local:25565', inQueue: false, queuePosition: 0 },
     platform: hasPlatform,
-    player: { username: `mock_${port}`, dimension: 'minecraft:overworld', health: 20, food: 20 },
+    connection: { online: inGame(), server: 'mock.local:25565', inQueue: false, queuePosition: 0 },
+    player: inGame() ? { username: account.name, uuid: account.uuid, dimension: 'minecraft:overworld', health: 20, food: 20 } : null,
     task: task ? { ...task.status } : null,
     inventory: inventory(),
+    account: { ...account, swap: account.swap ? { ...account.swap } : null },
   };
 }
 
@@ -205,7 +271,9 @@ function* run(t: MockTask): Generator<void, void, void> {
 }
 
 function step(): void {
+  stepSwap();
   if (!task || TERMINAL.has(task.status.state)) return;
+  if (task.status.state === 'HANDOVER' || task.status.paused?.reason === 'account swap') return;
   if (task.released > 0) {
     if (--task.released === 0) {
       task.status.paused = null;
@@ -331,6 +399,24 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(204, { 'Cache-Control': 'no-store' });
       return res.end();
+    case 'POST /v2/account/swap':
+    case 'POST /v2/account/logout':
+      if (account.swap) return json(res, 409, { error: `An account swap is under way (${account.swap.state})` });
+      startSwap(route.endsWith('logout'));
+      return json(res, 202, account);
+    case 'DELETE /v2/account/swap': {
+      const sw = account.swap;
+      if (sw?.state === 'RECONNECT') return json(res, 409, { error: 'The account is reconnecting; try again in a moment' });
+      if (sw) {
+        account.swap = null;
+        account.error = sw.state === 'LOGIN' ? 'Login cancelled' : 'Swap cancelled';
+        if (sw.state === 'HANDOVER') {
+          if (task?.status.state === 'HANDOVER') task.status.state = task.before;
+        }
+      }
+      res.writeHead(204, { 'Cache-Control': 'no-store' });
+      return res.end();
+    }
     case 'GET /v2/events': {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
       streams.add(res);

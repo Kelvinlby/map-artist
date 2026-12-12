@@ -31,6 +31,11 @@ public class TaskRecord {
 	public List<ItemCount> originalItems = new ArrayList<>();
 	/** The xp bath lever may have been left on (§6.4). */
 	public boolean leverOn;
+	/**
+	 * The task's unlocked map was put in the product chest by a HANDOVER (account swap): the next account takes it from
+	 * there at FETCH_MAP instead of an empty map.
+	 */
+	public boolean mapHandedOver;
 	/** Where the bot died, while its drops are not recovered. */
 	public BlockPos deathPos;
 	public long deathTimeMs;
@@ -50,7 +55,7 @@ public class TaskRecord {
 	public enum State {
 		VALIDATE, LOCK_CONTROL, GUARD_MODULES, DUMP_INVENTORY, EQUIP, FETCH_MAP, PLAN, CREATE_MAP,
 		NEXT_TRIP, SERVICE_STOP, RESTOCK, TO_BAND, EDIT, COLLECT, AUDIT, TO_LANE, HOLD, VERIFY,
-		FINAL_VERIFY, LOCK_MAP, DELIVER, CLEANUP, RESTORE, DONE, FAILED, CANCELLED, PAUSED;
+		FINAL_VERIFY, LOCK_MAP, DELIVER, CLEANUP, RESTORE, HANDOVER, DONE, FAILED, CANCELLED, PAUSED;
 
 		public boolean terminal() { return this == DONE || this == FAILED || this == CANCELLED; }
 	}

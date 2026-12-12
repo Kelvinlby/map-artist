@@ -24,6 +24,7 @@ const PHASES: Record<string, [string, string]> = {
   DELIVER: ['Delivering', 'The locked map goes into the product chest.'],
   CLEANUP: ['Cleaning up', 'The cell is cleared for the next build.'],
   RESTORE: ['Restoring', 'The bot takes back its own items and gives control back.'],
+  HANDOVER: ['Handing over', 'The account is being swapped: the map and the blocks go back to the station chests, the bot takes its own items back, and the next account carries the task on.'],
   PAUSED: ['Paused', 'The task waits: for supplies, for control, or for a player to leave.'],
   DONE: ['Done', 'The map is finished and delivered.'],
   FAILED: ['Failed', 'The task stopped with an error.'],
