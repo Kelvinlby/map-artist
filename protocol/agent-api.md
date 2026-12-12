@@ -119,7 +119,7 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
   "taskId": "proj3-map7",
   "blueprint": "<base64 of 16384 bytes>",
   "palette": {"28": "minecraft:red_concrete", "29": "minecraft:black_concrete"},
-  "settings": {"holdTicks": 20, "recycle": "SCARCE", "cleanup": "RECOVER"}
+  "settings": {"holdTicks": 20, "recycle": "ALL", "cleanup": "RECOVER"}
 }
 ```
 
@@ -140,7 +140,7 @@ The agent builds it on its configured platform (above). Fields of version 1 (`pl
 | `toolReserve` | `10` | tool durability never goes below this |
 | `foodReserve` | `16` | food items carried below which a refill is due |
 | `healthLow` | `10` | health below which the bot retreats and eats |
-| `recycle` | `"SCARCE"` | `SCARCE`, `ALL` or `NONE`: mining placed blocks back for reuse |
+| `recycle` | `"ALL"` | `ALL` (every dead column is mined back), `SCARCE` (only tops of colors running short) or `NONE`: mining placed blocks back for reuse |
 | `onDefect` | `"CONTINUE"` | `CONTINUE` or `FAIL` when unfixable pixels remain |
 | `onMapLost` | `"RESTART"` | `RESTART` or `FAIL` when the map item is lost |
 | `onPlayerAttack` | `"DISCONNECT"` | `DISCONNECT` or `FLEE` |

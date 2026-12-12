@@ -46,6 +46,8 @@ class BuildPlannerTest {
 				}
 				loads++;
 			}
+			// tight reuse: no column a later row does not need is left standing, however far behind the band
+			if (recycle) assertTrue(planner.dyingColumns(trip, world).isEmpty(), "trip " + trip.index() + " left dead columns standing");
 			for (Map.Entry<Integer, ColumnReq> e : req.entrySet()) {
 				Surface s = world.at(MapGeometry.px(e.getKey()), MapGeometry.py(e.getKey()));
 				assertTrue(BuildPlanner.satisfied(s, e.getValue()), "trip " + trip.index() + " left key " + e.getKey() + " unedited");

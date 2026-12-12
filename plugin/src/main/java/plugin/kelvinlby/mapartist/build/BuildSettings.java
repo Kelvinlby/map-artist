@@ -19,7 +19,8 @@ public class BuildSettings {
 	/** Food items carried below which a refill is due. */
 	public int foodReserve = 16;
 	public int healthLow = 10;
-	public Recycle recycle = Recycle.SCARCE;
+	/** Dead columns to mine back: ALL (default, tight reuse), SCARCE (only tops of colors running short), NONE. */
+	public Recycle recycle = Recycle.ALL;
 	public OnDefect onDefect = OnDefect.CONTINUE;
 	public OnMapLost onMapLost = OnMapLost.RESTART;
 	public OnPlayerAttack onPlayerAttack = OnPlayerAttack.DISCONNECT;

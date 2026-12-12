@@ -142,7 +142,7 @@ export const BUILD_SETTINGS_DEFAULTS: BuildSettings = {
   toolReserve: 10,
   foodReserve: 16,
   healthLow: 10,
-  recycle: 'SCARCE',
+  recycle: 'ALL',
   onDefect: 'CONTINUE',
   onMapLost: 'RESTART',
   onPlayerAttack: 'DISCONNECT',

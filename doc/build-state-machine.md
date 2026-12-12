@@ -225,11 +225,12 @@ VERIFY             §5.6
 * **Rollbacks:** a change counts once the chunk cache shows it; the editor goes straight on and keeps the block on a watch list for 2 s. A block the server puts back (lag, an anticheat setback) in the column being edited needs nothing, since every step is re-derived from the world; one in a column already finished queues that column again (at most 3 times, then `AUDIT`). A load is not done until its watch list is empty.
 * **Place against the face below:** every placement clicks the **UP face of the block underneath**. This keeps logs upright (`axis=y`, the "top" map color, map-color-table.md §3) and slabs as bottom slabs. It also means gravity blocks (sand, gravel, concrete powder) are always placed on support.
 * **Never place** a block whose map color is `NONE` (glass, panes, torches...). The map looks straight through it, so it does not count as height.
-* **Mining dead columns (recycling):** a column no later standing row needs is "dead". `settings.recycle`:
-  * `SCARCE` (default): mine it if its color's chest plus carried stock is below that color's remaining demand (this trip and all later ones) plus one stack.
-    * **Decide when the column dies.** That is the only time it is within reach: it sits just north of the band, in the rows freed since the previous trip, up to about 9 rows. Columns that die further back are out of reach behind the built area.
-    * A column skipped when stock looked fine can never be recovered, which is why the rule keeps a one-stack margin.
-  * `ALL`: always mine.
+* **Mining dead columns (recycling):** a column some earlier row needed and no later standing row needs is "dead". `settings.recycle`:
+  * `ALL` (default, **tight reuse**): mine every dead column down to the floor, wherever it stands behind the band. The depot holds one chest per item, so a block left in a finished column is lost to the rest of the build: leaving references and hidden supports standing used up the lab's whole filler chest (1 728 cobblestone) in 16 of 48 trips.
+    * Each trip's loads take every dead column still standing, in the same slice order as the band (north to south within a slice), so the bot works down from the dead rows into the band.
+    * The task record keeps which columns were last seen standing (`standing`, updated at every NEXT_TRIP for all columns in view and at every AUDIT for the load's columns). A dead column out of view when the trip is planned (the band usually is, from the lane) is still taken if it was last seen standing; when the editor gets there it reads the column live.
+    * A dead column gets up to 3 walks; one still out of reach stays marked standing and is tried again on the next trip.
+  * `SCARCE`: mine a dead column only if its top color's chest plus carried stock is below that color's remaining demand (this trip and all later ones) plus one stack. Faster with an ample depot (§8), but it never takes back references or supports, so the filler runs out.
   * `NONE`: never mine; the depot then needs about 16 000+ blocks.
   Dead columns are harmless where they stand: they are north of the band, outside every later update disc.
 * **Collecting drops: no block is ever lost.** The pickup box is the player's hitbox grown by 1 / 0.5 / 1 blocks (`Player.aiStep`), so a drop is taken from a standing cell within one block of it whose feet are at most 2.3 below and 0.5 above it; on a built band a drop often rests on a column too tall to climb and is reached from a neighbouring column. After every load, `COLLECT` takes **every** item entity in the whole trip's area plus 4 blocks, nearest first, trying up to 4 standing cells per drop; a drop still there is logged as left behind. With no room left, the bot deposits at the depot and comes back for the rest. Drops despawn after the server's item lifetime, the agent setting `dropDespawnSeconds` (default 180; vanilla 300). The agent notes when it first sees each drop; once one in the trip's area has lain half that time, `EDIT` stops at the next safe point for a `COLLECT` (oldest drops first) and then carries on with the load. A drop no standing cell reaches is logged and not chased again.
@@ -433,7 +434,7 @@ Measured with the simulator (§12) on a dithered 128×128 blueprint: 59 colors, 
 
 **Baseline: 3.45 h** of game time for one map, with these defaults:
 * stations beside the lane just south of the map (layout A);
-* `recycle = SCARCE` with ample stock;
+* `recycle = SCARCE` with ample stock (the default is now `ALL`, see the table);
 * cost-aware heights;
 * 20-tick holds.
 
@@ -450,7 +451,7 @@ Decisions, measured against the baseline:
 | decision | effect |
 |---|---|
 | **Cost-aware heights** (§5.1) instead of "lowest level first" | −17 % (lowest-first: 4.13 h, 17 700 breaks instead of 7 500) |
-| **`recycle = SCARCE`** instead of mining every dead column | −19 % (`ALL`: 4.27 h, 21 100 breaks) |
+| `recycle = SCARCE` instead of mining every dead column | −19 % (`ALL`: 4.27 h, 21 100 breaks). Not the default: it needs an ample depot, and with one chest per item the filler runs out (§5.3) |
 | **Stations beside the lane just south of the map** (layout A) instead of west of the map | −3 % (west: 3.56 h) |
 | Waiting services for the depot stop (coalescing) | no measurable effect with layout A, since every service station is already on the path. With stations elsewhere it saves the detours |
 | **Recommended: 2 shulker boxes as palettes** (`settings.shulkers = 2`) | **−14 %** (2.98 h): one load per trip instead of ~2, 26 km walked instead of 37.5. 4 boxes are slower (−10 %): handling time outweighs the few loads saved |
@@ -549,7 +550,7 @@ Faults cost 0–10 % extra time, and a tight stock 23 %. No run produced a wrong
 | `LOCK_MAP` after a rollback locked an older, unfinished map | crash at `DELIVER`: 81–269 wrong pixels | lock only right after a `FINAL_VERIFY` in the same session (§4.1) |
 | Holds timed by wall clock | TPS 11: 3 permanent defects | count server ticks with the map confirmed selected (§5.5) |
 | Supply discovered only when out | tight stock: 8–9 h, hours paused | stock check at `PLAN` from a dry run of this executor + look-ahead requests (§4.1, §6.2) |
-| Scarce colors buried as supports, dead columns skipped | tight stock never finished | supports from filler first; recycling decided when the column dies, with a one-stack margin (§5.3) |
+| Scarce colors buried as supports, dead columns skipped | tight stock never finished | supports from filler first; every dead column mined back (`recycle = ALL`, §5.3) |
 | Heights chosen lowest-first | +20 % time | cost-aware heights (§5.1) |
 
 **Limits of the model:**

@@ -56,8 +56,6 @@ public final class BuildPlanner {
 	public static final int MARGIN = 2;
 	/** Columns per slice of a load (§5.3). */
 	public static final int SLICE = 4;
-	/** Rows north of a trip's band in which dead columns are still in reach ({@code recycle_targets}). */
-	public static final int RECYCLE_REACH = 9;
 
 	private static final int UNKNOWN_COLOR = -2;
 
@@ -379,31 +377,33 @@ public final class BuildPlanner {
 	// ------------------------------------------------------------------ recycling and demand
 
 	/**
-	 * Columns that die when this trip starts (no standing row of this or a later trip needs them) and are in reach of
-	 * this trip's band: up to {@link #RECYCLE_REACH} rows north of the trip's northmost required row in the same column
-	 * ({@code recycle_targets}). The recycle policy decides which to mine; columns at or below ground level (1) have
-	 * nothing to recover, see {@link #dyingColumns(Trip, SurfaceView)}.
+	 * Columns dead when this trip starts: some earlier trip needed them and no standing row of this or a later trip does.
+	 * Every one of them is worth mining back while it stands (tight reuse: the depot holds one chest per item, so blocks
+	 * left in finished columns are lost to the rest of the build), wherever it is behind the band.
 	 */
 	public List<Integer> dyingColumns(Trip trip) {
 		int t = trip.index();
 		List<Integer> out = new ArrayList<>();
-		for (int x = 0; x < 128; x++) {
-			int top = topRow[t][x];
-			if (top == Integer.MAX_VALUE) continue;
-			for (int y = Math.max(-1, top - RECYCLE_REACH); y < top; y++) {
-				int k = key(x, y);
-				if (lastNeed[k] < t) out.add(k);
-			}
-		}
+		for (int k = 0; k < MapGeometry.KEYS; k++)
+			if (lastNeed[k] >= 0 && lastNeed[k] < t) out.add(k);
 		return out;
 	}
 
-	/** {@link #dyingColumns(Trip)} that stand above the ground in {@code world} (level > 1): those worth mining back. */
+	/** {@link #dyingColumns(Trip)} that stand above the floor in {@code world}: those worth mining back. */
 	public List<Integer> dyingColumns(Trip trip, SurfaceView world) {
+		return dyingColumns(trip, world, k -> false);
+	}
+
+	/**
+	 * {@link #dyingColumns(Trip)} still standing: above the floor in {@code world}, or, where the world view cannot see
+	 * the column (its chunk is not loaded, as the band usually is not from the depot), when {@code standing} says it was
+	 * last seen standing.
+	 */
+	public List<Integer> dyingColumns(Trip trip, SurfaceView world, java.util.function.IntPredicate standing) {
 		List<Integer> out = new ArrayList<>();
 		for (int k : dyingColumns(trip)) {
 			Surface s = world.at(px(k), py(k));
-			if (s != null && s.level() > floorLevel()) out.add(k);
+			if (s != null ? s.level() > floorLevel() : standing.test(k)) out.add(k);
 		}
 		return out;
 	}

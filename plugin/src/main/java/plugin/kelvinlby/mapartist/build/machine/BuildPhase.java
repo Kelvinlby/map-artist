@@ -78,9 +78,10 @@ final class BuildPhase {
 		r.remainingDemand = planner.demand(trip.index(), trips.size() - trip.index());
 		groundColor(r, planner);
 		r.req = planner.requirements(trip, ctx.world);
+		observe(r, null);
 		List<Integer> recycle = switch (rec.task.settings.recycle) {
 			case NONE -> List.of();
-			case ALL -> planner.dyingColumns(trip, ctx.world);
+			case ALL -> planner.dyingColumns(trip, ctx.world, rec::standing);
 			case SCARCE -> planner.scarce(trip, planner.dyingColumns(trip, ctx.world), ctx.world, stock(r));
 		};
 		r.loads = planner.loads(trip, r.req, recycle, ctx.world, Inventory.blocks());
@@ -475,8 +476,28 @@ final class BuildPhase {
 		}
 	}
 
+	/**
+	 * Notes which columns the world view shows standing above the floor or not ({@link TaskRecord#standing}), so a dead
+	 * column out of view at a later NEXT_TRIP is still mined back: {@code keys}, or every column when null.
+	 */
+	static void observe(Run r, Iterable<Integer> keys) {
+		BuildContext ctx = r.ctx();
+		int floor = r.planner().floorLevel();
+		if (keys == null) {
+			for (int k = 0; k < MapGeometry.KEYS; k++) observe(r.record, ctx, floor, k);
+		} else {
+			for (int k : keys) observe(r.record, ctx, floor, k);
+		}
+	}
+
+	private static void observe(TaskRecord rec, BuildContext ctx, int floor, int k) {
+		Surface s = ctx.world.at(MapGeometry.px(k), MapGeometry.py(k));
+		if (s != null) rec.seen(k, s.level() > floor);
+	}
+
 	private static void audit(Run r) {
 		if (r.audit == null) r.audit = new Audit(r.ctx());
+		observe(r, r.load.edits().stream().map(ColumnEdit::key).toList());
 		List<ColumnEdit> bad = r.audit.mismatches(r.load.edits());
 		if (bad.isEmpty()) {
 			loadDone(r);

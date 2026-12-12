@@ -36,6 +36,12 @@ public class TaskRecord {
 	 * there at FETCH_MAP instead of an empty map.
 	 */
 	public boolean mapHandedOver;
+	/**
+	 * Columns (MapGeometry keys, as a bit set) last seen standing above the floor, or never seen at all: dead ones among
+	 * them are mined back even where the world view cannot see them when a trip is planned. Null (an older record) =
+	 * all of them.
+	 */
+	public long[] standing;
 	/** Where the bot died, while its drops are not recovered. */
 	public BlockPos deathPos;
 	public long deathTimeMs;
@@ -44,6 +50,21 @@ public class TaskRecord {
 	public Counters counters = new Counters();
 
 	public record ItemCount(String item, int count) {}
+
+	/** Whether column {@code key} may still stand (see {@link #standing}). */
+	public boolean standing(int key) {
+		return standing == null || (standing[key >> 6] & 1L << (key & 63)) != 0;
+	}
+
+	/** Records what a column was seen as. */
+	public void seen(int key, boolean stands) {
+		if (standing == null) {
+			standing = new long[(plugin.kelvinlby.mapartist.build.plan.MapGeometry.KEYS + 63) / 64];
+			java.util.Arrays.fill(standing, -1L);
+		}
+		if (stands) standing[key >> 6] |= 1L << (key & 63);
+		else standing[key >> 6] &= ~(1L << (key & 63));
+	}
 
 	public static class Counters {
 		public long placed, mined, holds, loads, startedAtMs;

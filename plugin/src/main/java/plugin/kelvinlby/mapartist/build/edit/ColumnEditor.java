@@ -79,6 +79,7 @@ public final class ColumnEditor implements Activity {
 	private static final int PLACE_WAIT = 10, PLACE_CLICKS = 3;
 	/** Walks to standing cells one column may take. */
 	private static final int MAX_WALKS = 6;
+	private static final int MAX_DEAD_WALKS = 3;
 	/** Ticks a walk to a standing cell may take. */
 	private static final int WALK_TICKS = 600;
 	/** Reach kept in hand when choosing a standing cell (the walker rests within its block, not exactly in the middle). */
@@ -362,7 +363,7 @@ public final class ColumnEditor implements Activity {
 	 * to place is not carried.
 	 */
 	private Op nextOp(ColumnEdit e, int px, int py, Surface s) {
-		int h = e.dead() ? 1 : e.want().level();
+		int h = e.dead() ? cell.floorLevel() : e.want().level();
 		boolean any = e.dead() || e.want().any();
 		if (e.dead()) {
 			if (s.level() <= cell.floorLevel()) return null;
@@ -500,8 +501,9 @@ public final class ColumnEditor implements Activity {
 	 */
 	private boolean walkToward(int px, int py, Op op) {
 		if (fails >= MAX_FAILS || walks >= MAX_WALKS) return false;
-		// a dead column is only recycling: one walk toward it, no more (behind the band it may be out of reach)
-		if (index < edits.size() && edits.get(index).dead() && walks >= 1) return false;
+		// a dead column is only recycling: a few walks toward it, no more (one out of reach stays marked standing and is
+		// tried again next trip)
+		if (index < edits.size() && edits.get(index).dead() && walks >= MAX_DEAD_WALKS) return false;
 		int tx = cell.blockX(px), tz = cell.blockZ(py);
 		int top = cell.surfaceY(5), bottom = cell.surfaceY(-1);
 		double best = Double.MAX_VALUE;
@@ -637,7 +639,7 @@ public final class ColumnEditor implements Activity {
 			int px = MapGeometry.px(c.key()), py = MapGeometry.py(c.key());
 			Surface s = ctx.world.at(px, py);
 			if (s == null) continue;
-			int h = c.dead() ? 1 : c.want().level();
+			int h = c.dead() ? cell.floorLevel() : c.want().level();
 			for (int level = s.level(); level > h && batch.size() < max; level--) {
 				BlockPos pos = cell.surface(px, py, level);
 				if (batch.contains(pos)) continue;
