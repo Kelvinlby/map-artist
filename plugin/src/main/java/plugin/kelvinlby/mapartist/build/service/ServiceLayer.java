@@ -268,7 +268,7 @@ public final class ServiceLayer {
 		BlockPos bath = ctx.task.xpBath;
 		if (bath != null && !mending) {
 			BlockPos lever = Mend.findLever(bath);
-			Boolean powered = lever == null ? null : WorldView.leverPowered(lever);
+			Boolean powered = Mend.running(ctx, lever); // the bath runs (the lever's state, inverted on an inverted machine)
 			if (Boolean.TRUE.equals(powered) != ctx.record.leverOn && powered != null) {
 				ctx.record.leverOn = powered;
 				save();

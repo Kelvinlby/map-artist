@@ -19,6 +19,9 @@ import java.util.Map;
  * {@link #leverMissing()} tell the caller whether the bath worked (else it swaps the tool).
  * <p>
  * With {@code mend = false} it only switches the lever off (the "lever left on" need).
+ * <p>
+ * "On" and "off" are the bath's, not the lever's: on an inverted machine (platform.xpLeverInverted) the bath runs while
+ * the lever is unpowered, so "on" is the lever off ({@link #running}).
  */
 public final class Mend implements Activity {
 	private static final long NO_GAIN_MILLIS = 5_000;
@@ -52,9 +55,9 @@ public final class Mend implements Activity {
 
 		/** 1 when the lever reads {@code want}, 0 while switching, -1 when it cannot (gone, out of reach, no change). */
 		int to(boolean want) {
-			Boolean powered = WorldView.leverPowered(lever);
-			if (powered == null) return -1;
-			if (powered == want) return 1;
+			Boolean on = running(ctx, lever);
+			if (on == null) return -1;
+			if (on == want) return 1;
 			if (++sinceClick < 10) {
 				Hands.still(Mend.this);
 				return 0;
@@ -82,6 +85,15 @@ public final class Mend implements Activity {
 	/** True when no lever was found at the bath. */
 	public boolean leverMissing() {
 		return leverMissing;
+	}
+
+	/**
+	 * Whether the xp bath runs, from its lever: powered, or (platform.xpLeverInverted, an inverted machine) not powered;
+	 * null when there is no lever. Every on and off in mending is the bath's, never the lever's raw state.
+	 */
+	static Boolean running(BuildContext ctx, BlockPos lever) {
+		Boolean powered = lever == null ? null : WorldView.leverPowered(lever);
+		return powered == null ? null : powered ^ ctx.task.xpLeverInverted;
 	}
 
 	static BlockPos findLever(BlockPos bath) {
@@ -151,7 +163,7 @@ public final class Mend implements Activity {
 					seen.putIfAbsent(tool, new int[] {best, best});
 					lastGain = System.currentTimeMillis();
 					// the lever stays on from one tool to the next
-					phase = Boolean.TRUE.equals(WorldView.leverPowered(lever)) && ctx.record.leverOn ? Phase.MEND : Phase.ON;
+					phase = Boolean.TRUE.equals(running(ctx, lever)) && ctx.record.leverOn ? Phase.MEND : Phase.ON;
 					if (phase == Phase.MEND) service.mending = true;
 				}
 				return Status.RUNNING;
@@ -218,7 +230,7 @@ public final class Mend implements Activity {
 		service.mending = false;
 		if (lever != null && ctx.record.leverOn) {
 			// One click if it reads on and is in reach; leverOn stays set until the lever is seen off
-			if (Boolean.TRUE.equals(WorldView.leverPowered(lever)) && Hands.inReach(lever)) Hands.click(this, lever);
+			if (Boolean.TRUE.equals(running(ctx, lever)) && Hands.inReach(lever)) Hands.click(this, lever);
 		}
 		phase = Phase.DONE;
 	}

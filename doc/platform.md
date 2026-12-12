@@ -7,7 +7,7 @@ path (layout A in §8, the fastest layout simulated). `plugin/maplab/` builds ex
 All positions are relative to the cell: `cx = 128a`, `cz = 128b`, ground block at `Y = G` (superflat: `G = -61`).
 
 Each agent has one platform, fixed for good, set in its own config file (`platform`: `a`, `b`, `groundY` = `G`,
-`airplace`, `xpBath`, `filler`: the support and reference block, default `minecraft:resin_block` (Block of Resin); protocol/agent-api.md). The agent derives every station below from it
+`airplace`, `xpBath`, `xpLeverInverted` (true when the bath runs while its lever is off), `filler`: the support and reference block, default `minecraft:resin_block` (Block of Resin); protocol/agent-api.md). The agent derives every station below from it
 (`plugin/.../build/Yard.java`); no position ever leaves the agent, so the website cannot see where a platform is.
 Map row `r` is block `z = cz - 64 + r`; the map's south edge is row 127 (`z = cz + 63`).
 
@@ -67,7 +67,7 @@ agent sends supply requests (§6.2) before a chest runs dry.
 
 A lever-operated bottle dispenser (§1 `xpBath`, §6.4). While the lever is on, a torch clock fires the dispenser about
 once a second at the bot's head; turning the lever off stops it on the next pulse. Verified in the lab: 20 bottles in
-20 s with the lever on, none with it off, no torch burnout.
+20 s with the lever on, none with it off, no torch burnout. A machine built the other way round, running while its lever is off, is fine too: set `platform.xpLeverInverted` and the agent turns the bath on and off by the machine, not by the lever.
 
 How it works: the lever hangs from the ceiling block `C` and powers it. An inverter torch `I` on `C` goes off, which
 releases block `X`; the clock torch `T` on `X` then toggles through two repeaters `R1`, `R2` that loop back into `X`.

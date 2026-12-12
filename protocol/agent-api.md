@@ -34,7 +34,7 @@ view (`player.platformPos`), so the platform's place in the world stays unknown.
 `plugins/map-artist/config.json` on the agent holds, next to `api`:
 
 ```json
-"platform": {"configured": true, "a": 2, "b": -1, "groundY": -61, "airplace": false, "xpBath": true, "filler": "minecraft:resin_block"}
+"platform": {"configured": true, "a": 2, "b": -1, "groundY": -61, "airplace": false, "xpBath": true, "xpLeverInverted": false, "filler": "minecraft:resin_block"}
 ```
 
 | field | meaning |

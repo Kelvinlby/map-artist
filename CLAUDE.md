@@ -91,7 +91,7 @@ src/main/java/plugin/kelvinlby/mapartist/
 
 - File: `plugins/map-artist/config.json`, relative to ZenithProxy's working directory (`MapArtistPlugin.CONFIG_FILE`). We do not use `PluginAPI.registerConfig`.
 - Two parts: local fields (`agentId`, `api.host`, `api.port`, `api.token`, `platform`, `engine`) are only edited in the file and never exposed over the API; `settings` is what the website reads and replaces through `/v2/settings`.
-- `platform` (`configured`, `a`, `b`, `groundY`, `airplace`, `xpBath`, `filler`): the agent's one fixed map-art platform (`doc/platform.md`). Edit it with ZenithProxy stopped (the config is saved at shutdown); `plugin/maplab/maplab.sh platform` does this for the lab.
+- `platform` (`configured`, `a`, `b`, `groundY`, `airplace`, `xpBath`, `xpLeverInverted`, `filler`; `xpLeverInverted`: the bath runs while its lever is off, for inverted machines): the agent's one fixed map-art platform (`doc/platform.md`). Edit it with ZenithProxy stopped (the config is saved at shutdown); `plugin/maplab/maplab.sh platform` does this for the lab.
 - `engine` (`rotationBreak`, `multiBreak`, `rotationPlace`, `multiPlace`): how this agent breaks and places, set for its server and the same for every task (protocol/agent-api.md). Edit it with ZenithProxy stopped.
 - `agentId` and `api.token` are generated on first load if empty.
 - Writes go to a temp file in the same directory, get fsynced, then `ATOMIC_MOVE` over the real file. Reads read the whole file at once.
