@@ -594,6 +594,12 @@ public final class ColumnEditor implements Activity {
 		// With airplace the block goes straight to its level; on the ground it is stacked one level at a time
 		BlockPos target = cell.surface(px, py, cell.airplace() ? h : s.level() + 1);
 		if (!BlockPlacer.free(target)) return new Op(true, target, null); // A NONE block (glass, a torch...) in the way
+		// a block that dies under another (grass and mycelium to dirt, nylium to netherrack) comes out before anything
+		// is placed on it, so it goes back to its chest whole; the ground's own block at level 1 is the platform's
+		BlockPos below = target.below();
+		int belowLevel = cell.level(below.getY());
+		if ((cell.airplace() ? belowLevel >= 0 : belowLevel > BuildPlanner.GROUND) && BuildPlanner.diesCovered(WorldView.block(below)))
+			return new Op(true, below, null);
 		String item;
 		if ((cell.airplace() || s.level() + 1 == h) && !any) {
 			item = ctx.task.palette.get(e.want().color());

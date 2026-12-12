@@ -43,6 +43,19 @@ import java.util.Set;
 public final class WalkPlanner {
 	/** The mining tools' speed, from a copy of the hotbar taken on the main thread. */
 	@FunctionalInterface
+	/** Blocks a walk should not dig through (the build's own finished blocks); set by the build module, may be null. */
+	public interface Keep {
+		boolean keep(int x, int y, int z);
+	}
+
+	/**
+	 * The blocks walks keep: each costs {@link #KEEP_PENALTY} ticks more to mine, so a path goes round them and digs
+	 * through only when there is no other way. Read on the planner thread: the build sets an immutable snapshot.
+	 */
+	public static volatile Keep keep;
+	/** Extra ticks to mine a kept block (20 s): enough to walk round a band, not a wall. */
+	private static final int KEEP_PENALTY = 400;
+
 	public interface BreakTime {
 		/** Ticks to mine the block with the best hotbar tool, or a negative number when it cannot be mined. */
 		int ticks(int state);
@@ -900,7 +913,10 @@ public final class WalkPlanner {
 
 	private int breakTicks(int x, int y, int z) {
 		int s = cells.world.state(x, y, z);
-		return s < 0 ? -1 : r.breakTime().ticks(s);
+		if (s < 0) return -1;
+		int t = r.breakTime().ticks(s);
+		Keep k = keep;
+		return t >= 0 && k != null && k.keep(x, y, z) ? t + KEEP_PENALTY : t;
 	}
 
 	private static double topOf(int s, int x, int y, int z) {

@@ -70,10 +70,12 @@ public final class Tools {
 	public static WalkPlanner.BreakTime breakTime() {
 		ItemStack[] hotbar = new ItemStack[9];
 		for (int i = 0; i < 9; i++) hotbar[i] = Hotbar.stack(Hotbar.HOTBAR_START + i);
+		java.util.function.Predicate<ItemStack> gate = allowed;
 		return state -> {
 			Block block = States.block(state);
 			int best = -1;
 			for (ItemStack item : hotbar) {
+				if (gate != null && item != null && !Hotbar.empty(item) && !gate.test(item)) continue; // at its reserve
 				int t = breakTicks(block, item);
 				if (t >= 0 && (best < 0 || t < best)) best = t;
 			}

@@ -464,6 +464,18 @@ public final class BuildPlanner {
 		return out;
 	}
 
+	/** Blocks that turn into another block when a block is placed on them: grass and mycelium (dirt), nylium (netherrack). */
+	private static final Set<String> DIES_COVERED = Set.of("minecraft:grass_block", "minecraft:mycelium",
+		"minecraft:crimson_nylium", "minecraft:warped_nylium");
+
+	/**
+	 * Whether the block turns into another when one is placed on top of it: such a block is mined before anything goes on
+	 * it (it would come back as dirt or netherrack, lost to its color: the lab's grass came back as stacks of dirt).
+	 */
+	public static boolean diesCovered(String item) {
+		return item != null && DIES_COVERED.contains(item);
+	}
+
 	/** Map color of dirt; a dirt top is the ground as well. */
 	public static final int DIRT_COLOR = 10;
 
@@ -628,6 +640,8 @@ public final class BuildPlanner {
 		if (col != ColumnReq.ANY && st.size() >= want && want > 0 && stColor.get(want - 1) != col) keep = want - 1;
 		else if (col != ColumnReq.ANY && st.size() == want && want > 0 && stColor.get(want - 1) == col) keep = want;
 		else keep = Math.min(st.size(), want);
+		// a kept top that dies under the next block (grass...) comes out too; the ground's own block at level 1 stays
+		if (keep < want && keep > GROUND && diesCovered(st.get(keep - 1))) keep--;
 		List<String> mined = new ArrayList<>();
 		while (st.size() > keep) mined.add(drop(st.removeLast()));
 		int size = st.size();
@@ -654,9 +668,12 @@ public final class BuildPlanner {
 			|| want == s.level() && s.color() == col);
 		if (at != null && !keep) mined.add(drop(at));
 		if (keep) return new Ops(mined, List.of());
+		// a block right under the new one that would die covered (grass...) comes out first
+		String under = want > 0 ? airplaceItemAt(s, want - 1) : null;
+		if (diesCovered(under)) mined.add(drop(under));
 		List<String> places = new ArrayList<>();
 		// a falling color over air: a support under it first (level 0 stands on the floor)
-		if (want > 0 && fallingColor(col) && airplaceItemAt(s, want - 1) == null) places.add(null);
+		if (want > 0 && fallingColor(col) && (under == null || diesCovered(under))) places.add(null);
 		places.add(col == ColumnReq.ANY ? null : itemOf(col));
 		return new Ops(mined, places);
 	}

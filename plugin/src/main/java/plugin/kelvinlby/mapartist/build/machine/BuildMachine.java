@@ -606,6 +606,7 @@ public final class BuildMachine implements TaskRunner {
 
 	/** Sends done / failed / cancelled once the task has ended and RESTORE is done. */
 	void finishOutcome(Run r) {
+		plugin.kelvinlby.mapartist.navigate.walk.WalkPlanner.keep = null; // no band to keep once the task is over
 		if (r.outcomeEmitted) return;
 		r.outcomeEmitted = true;
 		r.stopServices();
