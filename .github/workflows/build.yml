@@ -31,6 +31,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           dependency-graph: generate-and-submit
+          artifact-retention-days: 7
 
       - name: Build Plugin
         run: ./gradlew build
@@ -42,6 +43,7 @@ jobs:
           path: plugin/build/libs/*.jar
           archive: false
           if-no-files-found: error
+          retention-days: 7
 
   website:
     runs-on: ubuntu-latest
