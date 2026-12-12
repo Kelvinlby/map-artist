@@ -93,7 +93,16 @@ public final class Mend implements Activity {
 	 */
 	static Boolean running(BuildContext ctx, BlockPos lever) {
 		Boolean powered = lever == null ? null : WorldView.leverPowered(lever);
-		return powered == null ? null : powered ^ ctx.task.xpLeverInverted;
+		return powered == null ? null : powered ^ inverted();
+	}
+
+	/**
+	 * Whether the bath runs with its lever off, from the agent's live config (platform.xpLeverInverted), not the task's
+	 * copy: the task is filled in from the platform when it is accepted, so a task accepted before the setting changed
+	 * kept the old value, read the inverted lab bath as a normal one, and switched it on at every "off" click.
+	 */
+	static boolean inverted() {
+		return plugin.kelvinlby.mapartist.MapArtistPlugin.CONFIG.get().platform.xpLeverInverted;
 	}
 
 	static BlockPos findLever(BlockPos bath) {

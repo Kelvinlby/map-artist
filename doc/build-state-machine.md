@@ -393,7 +393,7 @@ Safe points:
 * The best moment is `SERVICE_STOP`, which the bot reaches once per load anyway.
 * Eat **before** a load if the hunger predicted for that load (exhaustion: sprinting 0.1 per meter, mining 0.005 per block, jumping 0.2) would take food to 7 or below. Otherwise eat when one item fits without waste.
 * Prefer high-saturation food in `foodChest`: golden carrots give 6 food + 14.4 saturation. A whole build (~37 km sprinting, ~7 500 blocks mined) burns about 1 000 food points, roughly 50 golden carrots. That is less than one stack, but `foodReserve` triggers one refill on the way.
-* **Eating never clicks a block.** Eating is a held right click, and ZenithProxy still traces the crosshair: a right click with a block in it clicks that block first. So while eating the bot looks where nothing clickable is in reach (down, the four sides, then up; levers, buttons, doors, chests, dispensers count as clickable). Eating at the depot with the crosshair on the xp bath's lever once flipped the lever at every meal and left the bath running.
+* **Eating never clicks a block.** Eating is a held right click, and ZenithProxy still traces the crosshair: a right click with a block in it clicks that block first. So while eating the bot looks where nothing clickable is in reach (down, the four sides, then up; levers, buttons, doors, chests, dispensers count as clickable).
 
 ### 6.4 Tool policy
 
@@ -406,7 +406,7 @@ Safe points:
   Always mend to full: the trip to the bath costs more than the bath.
 * **Non-mending tool:** at `dumpChest`, put the worn tool back and take the one with the most durability. With `settings.spareTool = true` the bot carries one spare (1 slot fewer for blocks). It then swaps on the spot, and refetches at the next depot stop that passes `dumpChest`.
 * **The trigger looks ahead** (§6.2), so a tool never runs out mid-load in normal operation.
-* **Starting and stopping the xp bath** goes by its lever's powered state and the platform's `xpLeverInverted`: the bath runs while the lever is powered, or unpowered on an inverted machine. The bot clicks only while standing in the bath and waits for the lever to read the wanted state; before leaving it always switches the bath off. A bath read as running while the bot is not mending is stopped at once, wherever the bot is.
+* **Starting and stopping the xp bath** goes by its lever's powered state and the platform's `xpLeverInverted`: the bath runs while the lever is powered, or unpowered on an inverted machine. The bot clicks only while standing in the bath and waits for the lever to read the wanted state; before leaving it always switches the bath off. A bath read as running while the bot is not mending is stopped at once, wherever the bot is. The polarity is read from the agent's live config, not the task's copy, so a task accepted before the setting changed follows it too.
 
 ### 6.5 Safe spot
 

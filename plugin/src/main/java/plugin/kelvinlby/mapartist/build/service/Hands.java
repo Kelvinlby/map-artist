@@ -71,8 +71,7 @@ public final class Hands {
 
 	/**
 	 * Hold "use" with the main hand on nothing (eating), this tick, looking where nothing clickable is in reach: ZenithProxy
-	 * still traces the crosshair, and a right click on a block in it clicks that block first (eating at the depot with
-	 * the crosshair on the xp bath's lever flipped the lever at every meal and left the bath running).
+	 * still traces the crosshair, and a right click on a block in it would click that block first (a lever, a chest).
 	 */
 	public static void use(Object owner) {
 		submit(owner, Input.builder().rightClick(true).hand(Hand.MAIN_HAND).clickTarget(ClickTarget.None.INSTANCE)
