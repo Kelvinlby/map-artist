@@ -81,7 +81,7 @@ public final class WalkPlanner {
 	 * @param crawl   arriving crawling
 	 * @param breaks  blocks to mine before moving, in order
 	 * @param place   the block to place (a bridge's or pillar's block, or the trapdoor), null when none
-	 * @param against the direction from {@code place} to the block whose face is clicked, null to airplace
+	 * @param against the direction from {@code place} to the block whose face is clicked 
 	 * @param toggles blocks to click open or shut before moving (doors, fence gates, trapdoors), with the state wanted
 	 */
 	public record Step(Move move, BlockPos from, BlockPos to, double feet, boolean crawl, List<BlockPos> breaks, BlockPos place,
@@ -120,21 +120,15 @@ public final class WalkPlanner {
 		}
 	}
 
-	/** A spot to keep away from: an entity of a type the request avoids, and how far from it. */
-	public record Avoid(Vec3 pos, double radius) {}
-
 	/**
 	 * @param scaffold    throwaway blocks the hands can place (placing only): the most bridges and pillars a path plans
 	 * @param trapdoor    a hand-openable trapdoor in the hotbar to place for a crawl, null when none
 	 * @param falls       which drops are harmless
-	 * @param paired      blocks are mined two at a time, ahead of the walk (PacketMine's double break)
-	 * @param airPlace    a block may be placed with no face to click it against (a bridge or pillar block only)
 	 * @param interact    doors, fence gates and trapdoors may be opened or shut on the way
 	 * @param air         the player's air supply now, in ticks ({@link WalkPhysics#MAX_AIR} full)
 	 */
-	public record Request(BlockPos start, boolean crawling, Goal goal, Mode mode, Params params, boolean mine, boolean paired, boolean place,
-						  boolean airPlace, boolean interact,
-						  Set<Block> forbidden, List<Avoid> avoid, BreakTime breakTime, int scaffold, Block trapdoor, Falls falls,
+	public record Request(BlockPos start, boolean crawling, Goal goal, Mode mode, Params params, boolean mine, boolean place,
+						  boolean interact, Set<Block> forbidden, BreakTime breakTime, int scaffold, Block trapdoor, Falls falls,
 						  LongSet failed, long generation, int maxNodes, long maxMillis, int air) {}
 
 	/**
@@ -234,14 +228,12 @@ public final class WalkPlanner {
 	private final Long2ObjectOpenHashMap<Node> nodes = new Long2ObjectOpenHashMap<>();
 	private Node[] heap = new Node[1024];
 	private int heapSize;
-	private boolean startInsideAvoid;
 
 	private Path search() {
 		long deadline = System.nanoTime() + r.maxMillis() * 1_000_000L;
 		BlockPos s = r.start();
 		Cell startCell = cells.cell(s.getX(), s.getY(), s.getZ());
 		if (!startCell.known()) return new Path(List.of(), false, "start not loaded", r.generation(), 0);
-		startInsideAvoid = avoidPenalty(s.getX(), s.getY(), s.getZ(), true) > 0;
 		Node start = node(s.getX(), s.getY(), s.getZ(), r.crawling());
 		start.g = 0;
 		start.air = r.air();
@@ -284,11 +276,9 @@ public final class WalkPlanner {
 					   Direction against, double cost) {
 		BlockPos fromPos = new BlockPos(from.x, from.y, from.z), toPos = new BlockPos(x, y, z);
 		if (r.failed() != null && r.failed().contains(edgeKey(fromPos, toPos))) return;
-		double penalty = avoidPenalty(x, y, z, false);
-		if (penalty < 0) return;
 		Node n = node(x, y, z, crawl);
 		if (n.closed) return;
-		double g = from.g + cost + penalty + toggling.size() * TOGGLE_TICKS;
+		double g = from.g + cost + toggling.size() * TOGGLE_TICKS;
 		if (g >= n.g) return;
 		// Air: spent on the way into a cell under water, and never so low there that it does not last back up to air; topped
 		// up with the head out.
@@ -315,21 +305,6 @@ public final class WalkPlanner {
 			t += dy > 0 ? dy * (1 / costs.v + costs.jump) : -dy * 1.5;
 		}
 		return t;
-	}
-
-	/**
-	 * The extra cost of a cell near an entity kept away from; -1 when it is too near. Starting inside a radius already,
-	 * cells in it are allowed at a price that falls with distance, so the way out is the shortest.
-	 */
-	private double avoidPenalty(int x, int y, int z, boolean probe) {
-		double penalty = 0;
-		for (Avoid a : r.avoid()) {
-			double d = Math.sqrt(Mth.square(x + 0.5 - a.pos().x()) + Mth.square(y + 0.9 - a.pos().y()) + Mth.square(z + 0.5 - a.pos().z()));
-			if (d >= a.radius()) continue;
-			if (!probe && !startInsideAvoid) return -1;
-			penalty += (a.radius() - d) * 40;
-		}
-		return penalty;
 	}
 
 	// Moves
@@ -763,7 +738,6 @@ public final class WalkPlanner {
 			ticks += t + MINE_EXTRA;
 		}
 		if (breaks.isEmpty()) return false;
-		if (r.paired() && breaks.size() > 1) ticks = pairedTicks(breaks);
 		BlockSource mined = new Overlay(cells.world, breaks, States.AIR);
 		// Nothing of the neighbours' in the way either (mineable already keeps out what would fall or flow in).
 		if (!WalkPhysics.empty(mined, body.deflate(1.0E-7)) || !cells.harmless(body)) return false;
@@ -823,9 +797,8 @@ public final class WalkPlanner {
 	/** A block placed under the cardinal neighbour (against the side of the block underfoot), then onto it. */
 	private void bridge(Node n, Cell here, int dx, int dz) {
 		if (n.placed >= r.scaffold() || here.climb() || Math.abs(here.feet() - n.y) > 1.0E-6 || here.floorY() != n.y - 1) return;
-		// Clicked against the side of the block underfoot - or, with airplace, against nothing.
-		boolean face = cells.solidFace(n.x, n.y - 1, n.z);
-		if (!face && !r.airPlace()) return;
+		// Clicked against the side of the block underfoot.
+		if (!cells.solidFace(n.x, n.y - 1, n.z)) return;
 		int cx = n.x + dx, cz = n.z + dz;
 		Cell c = cells.cell(cx, n.y, cz);
 		if (!c.known() || !Double.isNaN(c.feet()) || !c.open() || c.bad()) return;
@@ -833,17 +806,16 @@ public final class WalkPlanner {
 		AABB body = WalkCells.body(cx, cz, n.y, Pose.STANDING.height);
 		if (!cells.clear(body) || !cells.harmless(body)) return;
 		if (!cells.clear(WalkCells.sweep(n.x, n.z, cx, cz, n.y, Pose.STANDING.height))) return;
-		Direction against = face ? Direction.getNearest(-dx, 0, -dz) : null;
-		// Sneaked out to the edge to click the face; airplaced from where the body stands, walked on at the gait's pace.
-		double walk = face ? 1 / costs.vSneak + 8 : 1 / costs.v + 4;
+		Direction against = Direction.getNearest(-dx, 0, -dz);
+		// Sneaked out to the edge to click the face.
+		double walk = 1 / costs.vSneak + 8;
 		offer(n, cx, n.y, cz, false, Move.BRIDGE, n.y, List.of(), new BlockPos(cx, n.y - 1, cz), against, walk + PLACE_PENALTY);
 	}
 
 	/** A jump with a block placed under the feet at the top of it (against the top of the block underfoot). */
 	private void pillar(Node n, Cell here) {
 		if (n.placed >= r.scaffold() || here.climb() || Math.abs(here.feet() - n.y) > 1.0E-6) return;
-		boolean face = cells.solidFace(n.x, n.y - 1, n.z);
-		if (!face && !r.airPlace()) return;
+		if (!cells.solidFace(n.x, n.y - 1, n.z)) return;
 		if (!cells.placeable(n.x, n.y, n.z) || r.params().jumpVelocity() < 0.42 - 1.0E-6) return;
 		List<BlockPos> breaks = new ArrayList<>();
 		int topY = n.y + 2;
@@ -858,7 +830,7 @@ public final class WalkPlanner {
 		}
 		if (!cells.harmless(WalkCells.body(n.x, n.z, n.y + 1, Pose.STANDING.height))) return;
 		double cost = 12 + costs.jump + PLACE_PENALTY + (breaks.isEmpty() ? 0 : breakTicks(n.x, topY, n.z) + MINE_EXTRA);
-		offer(n, n.x, n.y + 1, n.z, false, Move.PILLAR, n.y + 1, breaks, new BlockPos(n.x, n.y, n.z), face ? Direction.DOWN : null, cost);
+		offer(n, n.x, n.y + 1, n.z, false, Move.PILLAR, n.y + 1, breaks, new BlockPos(n.x, n.y, n.z), Direction.DOWN, cost);
 	}
 
 	/** Mining through to the cardinal neighbour: level (feet and head blocks) or one up (with the block over the head here). */
@@ -894,8 +866,7 @@ public final class WalkPlanner {
 				ticks += t + MINE_EXTRA;
 			}
 			if (!ok || breaks.isEmpty()) continue;
-			if (r.paired() && breaks.size() > 1) ticks = pairedTicks(breaks);
-			BlockSource mined = new Overlay(cells.world, breaks, States.AIR);
+				BlockSource mined = new Overlay(cells.world, breaks, States.AIR);
 			double nfeet = ny - 1 + floorTop;
 			if (!WalkPhysics.empty(mined, WalkCells.sweep(n.x, n.z, cx, cz, Math.max(feet, nfeet), Pose.STANDING.height))) continue;
 			if (!WalkPhysics.empty(mined, WalkCells.body(cx, cz, nfeet, Pose.STANDING.height))) continue;
@@ -925,20 +896,6 @@ public final class WalkPlanner {
 	private double walkCost(double distance, Cell from, Cell to) {
 		double v = from.water() || to.water() ? costs.vWater : from.crouch() || to.crouch() ? costs.vSneak : costs.v;
 		return distance / v * Math.max(from.slow(), to.slow());
-	}
-
-	/**
-	 * Mined in pairs: each pair takes as long as its slower block, the faster finishing on its speed-mined 70% alongside -
-	 * what PacketMine's double break gives.
-	 */
-	private int pairedTicks(List<BlockPos> breaks) {
-		int total = 0;
-		for (int i = 0; i < breaks.size(); i += 2) {
-			int a = breakTicks(breaks.get(i).getX(), breaks.get(i).getY(), breaks.get(i).getZ());
-			int b = i + 1 < breaks.size() ? breakTicks(breaks.get(i + 1).getX(), breaks.get(i + 1).getY(), breaks.get(i + 1).getZ()) : 0;
-			total += Math.max(a, (int) Math.ceil(b * 0.7)) + MINE_EXTRA;
-		}
-		return total;
 	}
 
 	private int breakTicks(int x, int y, int z) {

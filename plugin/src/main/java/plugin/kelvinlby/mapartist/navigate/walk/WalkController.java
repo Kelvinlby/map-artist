@@ -412,8 +412,8 @@ public final class WalkController {
 		}
 		for (int j = Math.min(steps.size() - 1, index + FIND_AHEAD); j > index; j--) {
 			Step s = steps.get(j);
-			// Mined steps too once their blocks are gone: paired mining breaks the block under a mined-down floor along with
-			// it, and the body drops through both steps at once.
+			// Mined steps too once their blocks are gone: when the block under a mined-down floor goes with it, the body
+			// drops through both steps at once.
 			if (s.to().equals(node) && grounded && s.place() == null && mined(world, s) && s.toggles().isEmpty() && Math.abs(b.y - s.feet()) < 0.6) {
 				index = j + 1;
 				resetStep();
@@ -1139,12 +1139,6 @@ public final class WalkController {
 		if (there >= 0 && !States.replaceable(there)) {
 			return command(new Input(yaw, 1, 0, false, true, false), null, "bridging", Signal.NONE, 0);
 		}
-		if (step.against() == null) {
-			// Airplace: nothing to click, so no edge to sneak out to - placed from where the body stands.
-			if (waitTicks-- > 0) return command(new Input(yaw, 0, 0, false, true, false), null, "bridging", Signal.NONE, 0);
-			waitTicks = PLACE_WAIT;
-			return command(new Input(yaw, 0, 0, false, true, false), new Action(ActionKind.PLACE, place, null, Vec3.atCenterOf(place), false), "bridging", Signal.NONE, 0);
-		}
 		// Out to the edge on sneak (the ledge clip holds the feet on), the eyes past the face to click.
 		int dx = step.to().getX() - step.from().getX(), dz = step.to().getZ() - step.from().getZ();
 		double past = dx != 0 ? (b.x - (step.from().getX() + (dx > 0 ? 1 : 0))) * dx : (b.z - (step.from().getZ() + (dz > 0 ? 1 : 0))) * dz;
@@ -1182,7 +1176,7 @@ public final class WalkController {
 		Input keep = dropStraight(world, p, b, step);
 		if (!placed && b.y >= place.getY() + 1.0 && waitTicks <= 0) {
 			waitTicks = 4;
-			Vec3 hit = step.against() == null ? Vec3.atCenterOf(place) : new Vec3(place.getX() + 0.5, place.getY(), place.getZ() + 0.5);
+			Vec3 hit = new Vec3(place.getX() + 0.5, place.getY(), place.getZ() + 0.5);
 			return command(keep, new Action(ActionKind.PLACE, place, step.against(), hit, false), "pillaring", Signal.NONE, 0);
 		}
 		waitTicks--;

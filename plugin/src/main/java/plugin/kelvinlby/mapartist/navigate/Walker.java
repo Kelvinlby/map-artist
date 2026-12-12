@@ -325,8 +325,8 @@ public final class Walker {
 		Options o = trip.options();
 		// A continuation starts after the steps still to walk: the blocks they place are spoken for
 		int scaffold = o.place() ? Math.max(0, Hotbar.count(placeItem(false), o.inventory()) - placementsAhead(from)) : 0;
-		engine.offer(new WalkPlanner.Request(start, crawling, trip.goal(), o.mode(), now, o.mine(), false, o.place(), false, o.interact(),
-			forbidden(), List.of(), Tools.breakTime(), scaffold, o.place() ? handTrapdoor(o.inventory()) : null, falls(),
+		engine.offer(new WalkPlanner.Request(start, crawling, trip.goal(), o.mode(), now, o.mine(), o.place(), o.interact(),
+			forbidden(), Tools.breakTime(), scaffold, o.place() ? handTrapdoor(o.inventory()) : null, falls(),
 			new LongOpenHashSet(failedMoves), generation, WALK_NODES, first ? WALK_MILLIS : REPLAN_MILLIS, WalkPhysics.MAX_AIR), from);
 	}
 
@@ -349,8 +349,7 @@ public final class Walker {
 					}
 				}
 				case PLACE -> {
-					if (action.against() != null
-						&& BlockPlacer.prepare(this, placeItem(action.trapdoor()), trip.options().inventory(), INVENTORY_PRIORITY) == 1) {
+					if (BlockPlacer.prepare(this, placeItem(action.trapdoor()), trip.options().inventory(), INVENTORY_PRIORITY) == 1) {
 						BlockPlacer.Placement p = BlockPlacer.against(pos, action.against(), action.hit());
 						if (BlockPlacer.inReach(p)) {
 							look = p.rotation();

@@ -68,7 +68,7 @@ src/main/java/plugin/kelvinlby/mapartist/
 - `Walker.trace()` keeps the last 200 ticks (keys, look, body, step) for debugging.
 - Test harness `navigate/WalkLab`: off unless env `MAPARTIST_WALKLAB` or file `plugins/map-artist/walklab.port` (in ZenithProxy's working dir, e.g. `plugin/run/`) holds a port; then `GET /walk?x=&y=&z=[&mode=&mine=&place=&interact=&timeout=]`, `/state`, `/trace`, `/cancel` on 127.0.0.1. Gradle's `run` does not pass env vars through, so use the file. Driven by `plugin/walklab/lab.sh` (setup / start / restart / test / precise / stop): a local offline Paper 26.3 server, test courses, and a check that every walk rests in its exact goal block; see its README. Run it after changing the walker.
 - Map-art lab `plugin/maplab/maplab.sh` (start / platform / task / watch / status / cancel / stop): on the walk lab's server, builds the platform of `doc/platform.md` for cell (0, 0) and runs a whole task through the agent API. Run it after changing the build module (`build/`).
-- Not ported: flight, highway travel, paired mining (PacketMine), entity avoidance (planner still supports `Avoid`), airplace, air-supply tracking (assumed full), incident logs.
+- Only the walk stack is ported (`walk/` and the `Walking` adapter, as `Walker`). Not ported, and not to be carried over: flight (elytra), highway travel, supplies/replenishing, route proofs, paired mining (PacketMine), entity avoidance, airplace bridging/pillaring, air-supply tracking (the planner assumes full air), incident logs.
 
 ### Build module
 
