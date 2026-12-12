@@ -208,4 +208,29 @@ class BuildPlannerTest {
 	void deterministic() {
 		assertEquals(planner("dither", 9).trips(), planner("dither", 9).trips());
 	}
+
+	@Test
+	void airplacedFallingColorGetsASupportOverAir() {
+		BuildPlanner p = planner("dither", 1);
+		p.airplace(true);
+		int sand = MapSim.palette().keySet().iterator().next();
+		String sandItem = MapSim.palette().get(sand);
+		Surface empty = new Surface(BuildPlanner.EMPTY, 0, List.of());
+		// not falling: one block, straight into the air
+		assertEquals(List.of(sandItem), p.columnOps(empty, new ColumnReq(2, sand)).places());
+		p.falls(sandItem::equals);
+		// falling over air: a support (filler) under it first
+		assertEquals(java.util.Arrays.asList(null, sandItem), p.columnOps(empty, new ColumnReq(2, sand)).places());
+		// level 0 stands on the floor: no support
+		assertEquals(List.of(sandItem), p.columnOps(empty, new ColumnReq(0, sand)).places());
+		// a block already under it holds it up
+		Surface low = new Surface(1, sand == 1 ? 2 : 1, null);
+		assertEquals(List.of(sandItem), p.columnOps(low, new ColumnReq(2, sand)).places());
+		// the peak stock counts filler for those supports
+		BuildPlanner q = planner("dither", 1);
+		q.airplace(true);
+		int plain = q.peakStock().getOrDefault(MapSim.FILLER, 0);
+		q.falls(sandItem::equals);
+		assertTrue(q.peakStock().getOrDefault(MapSim.FILLER, 0) > plain, "filler for supports under falling blocks");
+	}
 }

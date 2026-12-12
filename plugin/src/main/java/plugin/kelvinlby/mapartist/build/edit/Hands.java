@@ -15,9 +15,7 @@ import plugin.kelvinlby.mapartist.build.io.Inventory;
 import plugin.kelvinlby.mapartist.interact.Hotbar;
 import plugin.kelvinlby.mapartist.interact.Rotations;
 import plugin.kelvinlby.mapartist.navigate.Walker;
-import plugin.kelvinlby.mapartist.navigate.geom.AABB;
 import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
-import plugin.kelvinlby.mapartist.navigate.geom.Vec3;
 import plugin.kelvinlby.mapartist.navigate.walk.States;
 
 import java.util.List;
@@ -160,6 +158,14 @@ final class Hands {
 		return 0;
 	}
 
+	/** Whether a stack of the item sits in a block slot of the hotbar the edit may use. */
+	static boolean inBlockHotbar(String itemId, List<String> tools) {
+		for (int h : blockHotbar(tools)) {
+			if (usable(h, tools) && itemId.equals(plugin.kelvinlby.mapartist.build.io.Items.key(itemId(Hotbar.stack(Hotbar.HOTBAR_START + h))))) return true;
+		}
+		return false;
+	}
+
 	/** Selects a hotbar index (no-op when selected or a request is under way). */
 	static void select(Object owner, int hotbar) {
 		if (Hotbar.selected() == hotbar || INVENTORY.hasActiveRequest()) return;
@@ -175,29 +181,6 @@ final class Hands {
 
 	static void submit(Object owner, Input.Builder keys, Rotations.Rotation look) {
 		INPUTS.submit(InputRequest.builder().owner(owner).input(keys.build()).yaw(look.yaw()).pitch(look.pitch()).priority(INPUT_PRIORITY).build());
-	}
-
-	/**
-	 * Whether the straight line from {@code from} to {@code to} passes through no collision box of a block other than
-	 * the ignored ones (a click there reaches its block).
-	 */
-	static boolean clear(Vec3 from, Vec3 to, BlockPos... ignore) {
-		double len = from.distanceTo(to);
-		int steps = (int) Math.ceil(len / 0.05);
-		Vec3 d = to.subtract(from);
-		outer:
-		for (int i = 1; i < steps; i++) {
-			Vec3 p = from.add(d.scale((double) i / steps));
-			if (p.distanceTo(to) < 0.08) break;
-			BlockPos bp = BlockPos.containing(p.x(), p.y(), p.z());
-			for (BlockPos ig : ignore) if (ig.equals(bp)) continue outer;
-			int s = getBlockStateId(bp.getX(), bp.getY(), bp.getZ());
-			double lx = p.x() - bp.getX(), ly = p.y() - bp.getY(), lz = p.z() - bp.getZ();
-			for (AABB b : States.boxes(s, bp.getX(), bp.getY(), bp.getZ())) {
-				if (lx > b.minX() && lx < b.maxX() && ly > b.minY() && ly < b.maxY() && lz > b.minZ() && lz < b.maxZ()) return false;
-			}
-		}
-		return true;
 	}
 
 	/** Whether a block has a collision box. */

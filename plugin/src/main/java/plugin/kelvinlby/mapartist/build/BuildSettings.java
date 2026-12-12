@@ -29,11 +29,6 @@ public class BuildSettings {
 	/** One optional extra tool for hotbar 3 (item id, e.g. minecraft:shears); pickaxe, shovel and axe are the kit. */
 	public List<String> tools = new ArrayList<>();
 	/**
-	 * Blocks broken in one tick when the held tool breaks them instantly (e.g. netherrack with an efficient netherite
-	 * pickaxe): the current one plus others in reach. 1 = one at a time.
-	 */
-	public int instantBreaks = 3;
-	/**
 	 * Airplace every block (the server must allow placing against air): no supports, nothing dug, the platform's floor
 	 * never touched; the four levels are the four blocks above it.
 	 */

@@ -50,7 +50,8 @@ src/main/java/plugin/kelvinlby/mapartist/
                            WalkPhysics (vanilla movement model), WalkCells, WalkEngine (planner thread),
                            States (block knowledge by ZenithProxy state id), WalkWorld (live chunk cache view)
   navigate/geom/           MC-style BlockPos / Vec3 / AABB / Direction / Mth used by the walker
-  interact/                reusable block utils: BlockBreaker, BlockPlacer, Tools (break speed), Hotbar, Rotations
+  interact/                block engines BreakEngine / PlaceEngine (config.engine) and their utils: BlockBreaker,
+                           BlockPlacer, Tools (break speed), Hotbar, Rotations, Sight, Faces
   build/                   the build module (doc/build-state-machine.md): BuildTask input, TaskRecord (task.json),
                            Cell coordinates, Yard (stations from the configured platform), Redact (no positions
                            in events), Activity, TaskRunner; plan/ (BuildPlanner, pure, JUnit-tested), control/
@@ -75,7 +76,8 @@ src/main/java/plugin/kelvinlby/mapartist/
 - Inputs that must win over the machine's per-tick stand-still request (I6, priority 8000, first in the tick) go in at `Walker.INPUT_PRIORITY + 1`.
 - The band is usually out of view from the depot: the planner treats unseen columns as untouched ground of `groundColor` (sampled under the bot); the editor re-reads every column live.
 - The depot is likewise out of view from the band: a container op whose chest's chunk is not loaded first walks toward its column until stand spots can be read.
-- `settings.airplace`: levels are the 4 blocks above the floor (`Cell.airplace`, internal G = floor + 2), columns start empty (planner level -1), the editor airplaces with its own use-item-on packet.
+- `settings.airplace`: levels are the 4 blocks above the floor (`Cell.airplace`, internal G = floor + 2), columns start empty (planner level -1), blocks go straight into the air. A falling block over air gets one support under it first (`PlaceEngine.supportFor`; the planner counts it through `BuildPlanner.falls`).
+- Engines: the editor never clicks itself; `interact/BreakEngine` and `interact/PlaceEngine` do every break and placement, one call per tick, taking the op's block plus candidates from the next columns. They know nothing of tasks or walking (keep it so: no walker or planner logic in them) and follow `config.engine`: `rotationBreak`/`multiBreak` (extra instant breaks as dig packets without turning, default 3), `rotationPlace`/`multiPlace` (true: manual, one turned placement; false: litematica-printer style, up to 9 a tick and per 310 ms from the hotbar, held-item packets between items, its other defaults baked in as constants).
 - Color tokens: a palette value or restock chest key `color:N` means any block of map color N. `io.Items.key(item)` maps items to what they count as (set per task in `Run`); inventory/chest counts, Containers withdraw/deposit, the editor's hold and the planner's mined-block credit all compare keys. Filler and dirt are exempt.
 - Drops: `io/Drops` ages every item entity; agent setting `dropDespawnSeconds` (server's item lifetime, default 180). EDIT breaks off to COLLECT when a drop reaches half of it; COLLECT takes every drop in the trip area (Silk Touch kit, so every mined block drops itself).
 - Kit: hotbar 0 pickaxe, 1 shovel, 2 axe (`Inventory.Tool`), 3 an optional extra tool, 4-6 blocks, 7 food, 8 the map. Mining takes the fastest hotbar tool not at `toolReserve`; the xp bath mends every damaged mending tool in one visit.
@@ -83,8 +85,9 @@ src/main/java/plugin/kelvinlby/mapartist/
 ### Config
 
 - File: `plugins/map-artist/config.json`, relative to ZenithProxy's working directory (`MapArtistPlugin.CONFIG_FILE`). We do not use `PluginAPI.registerConfig`.
-- Two parts: local fields (`agentId`, `api.host`, `api.port`, `api.token`, `platform`) are only edited in the file and never exposed over the API; `settings` is what the website reads and replaces through `/v2/settings`.
+- Two parts: local fields (`agentId`, `api.host`, `api.port`, `api.token`, `platform`, `engine`) are only edited in the file and never exposed over the API; `settings` is what the website reads and replaces through `/v2/settings`.
 - `platform` (`configured`, `a`, `b`, `groundY`, `airplace`, `xpBath`, `filler`): the agent's one fixed map-art platform (`doc/platform.md`). Edit it with ZenithProxy stopped (the config is saved at shutdown); `plugin/maplab/maplab.sh platform` does this for the lab.
+- `engine` (`rotationBreak`, `multiBreak`, `rotationPlace`, `multiPlace`): how this agent breaks and places, set for its server and the same for every task (protocol/agent-api.md). Edit it with ZenithProxy stopped.
 - `agentId` and `api.token` are generated on first load if empty.
 - Writes go to a temp file in the same directory, get fsynced, then `ATOMIC_MOVE` over the real file. Reads read the whole file at once.
 - Read the config through `MapArtistPlugin.CONFIG.get()`. Change it through `CONFIG.update(c -> ...)` or `CONFIG.replaceSettings(json)`. Both save immediately.

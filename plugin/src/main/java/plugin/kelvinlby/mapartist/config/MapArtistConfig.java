@@ -21,6 +21,8 @@ public class MapArtistConfig {
 
     /** This agent's map-art platform (doc/platform.md). Local: never sent over the API, so coordinates stay on this machine. */
     public Platform platform = new Platform();
+    /** How this agent breaks and places blocks (the server's rules and anticheat decide what works). Only edited in the file. */
+    public Engine engine = new Engine();
 
     public Settings settings = new Settings();
 
@@ -48,6 +50,27 @@ public class MapArtistConfig {
         public boolean xpBath = false;
         /** Filler item for supports and references; restock chest R0 holds it. */
         public String filler = "minecraft:cobblestone";
+    }
+
+    /**
+     * The block engines ({@code interact.BreakEngine}, {@code interact.PlaceEngine}): bound to the agent and its server, the
+     * same for every task. Only edited in the file, with ZenithProxy stopped. Air placing is {@link Platform#airplace}.
+     */
+    public static class Engine {
+        /**
+         * Breaking needs the look on each block. True: one block per tick ({@link #multiBreak} is treated as 1). False:
+         * extra blocks go out as dig packets without turning to them.
+         */
+        public boolean rotationBreak = false;
+        /** Blocks broken in one tick when the held tool (efficiency, haste, a beacon) breaks them instantly. At least 1. */
+        public int multiBreak = 3;
+        /**
+         * Placing needs the look on each block. True: one manual placement at a time, turned to it ({@link #multiPlace} is
+         * treated as 1). False: litematica-printer style, several placements a tick from the hotbar without turning.
+         */
+        public boolean rotationPlace = true;
+        /** Placements per tick (and per 310 ms window) when {@link #rotationPlace} is false; the printer's default 9. */
+        public int multiPlace = 9;
     }
 
     public static class Api {

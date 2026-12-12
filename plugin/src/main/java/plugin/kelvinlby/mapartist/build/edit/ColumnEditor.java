@@ -1,7 +1,5 @@
 package plugin.kelvinlby.mapartist.build.edit;
 
-import com.zenith.Proxy;
-import com.zenith.feature.player.Input;
 import com.zenith.mc.block.Block;
 import com.zenith.mc.block.BlockRegistry;
 import plugin.kelvinlby.mapartist.build.Activity;
@@ -14,10 +12,12 @@ import plugin.kelvinlby.mapartist.build.plan.ColumnEdit;
 import plugin.kelvinlby.mapartist.build.plan.MapGeometry;
 import plugin.kelvinlby.mapartist.build.plan.Surface;
 import plugin.kelvinlby.mapartist.interact.BlockBreaker;
+import plugin.kelvinlby.mapartist.interact.BreakEngine;
+import plugin.kelvinlby.mapartist.interact.Faces;
+import plugin.kelvinlby.mapartist.interact.PlaceEngine;
+import plugin.kelvinlby.mapartist.interact.Sight;
 import plugin.kelvinlby.mapartist.interact.BlockPlacer;
-import plugin.kelvinlby.mapartist.interact.Hotbar;
 import plugin.kelvinlby.mapartist.interact.Rotations;
-import plugin.kelvinlby.mapartist.interact.Tools;
 import plugin.kelvinlby.mapartist.navigate.Walker;
 import plugin.kelvinlby.mapartist.navigate.geom.AABB;
 import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
@@ -37,15 +37,9 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 
-import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
-import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
-import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
-import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPunchPacket;
-import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundUseItemOnPacket;
 
 import static com.zenith.Globals.BOT;
-import static com.zenith.Globals.CACHE;
 import static com.zenith.feature.player.World.getBlockStateId;
 import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
 
@@ -66,9 +60,11 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * a revert in a column already finished queues that column again. The editor reports DONE only once the watch list
  * is empty.
  *
- * <p><b>Instant breaks.</b> When the held tool breaks the block being mined in one tick, up to
- * {@code settings.instantBreaks - 1} more instantly breakable blocks in reach (lower in this column, then the next
- * columns of the load) are broken in the same tick, each with its own dig packet; they are watched like any change.
+ * <p><b>Engines.</b> Blocks are broken by {@link BreakEngine} and placed by {@link PlaceEngine}, which follow the
+ * agent's engine settings ({@code config.engine}). The editor hands them the op's block plus candidates from the
+ * columns ahead: lower blocks of this column and the tops of the next ones to break in the same tick when the tool is
+ * instant, the next columns' placements to send in the same tick in printer mode. Every extra change is watched like
+ * any other. A falling block that would fall (air placing) gets a support under it first.
  */
 public final class ColumnEditor implements Activity {
 	/** Ops (blocks mined or placed) one column may take before it is skipped. */
@@ -89,8 +85,8 @@ public final class ColumnEditor implements Activity {
 	private static final int WATCH_TICKS = 40;
 	/** Ticks a burst break may take to show before it counts as refused. */
 	private static final int BURST_SHOW_TICKS = 20;
-	/** Columns ahead searched for burst breaks; requeues of one column before it is left to AUDIT. */
-	private static final int BURST_LOOKAHEAD = 8, MAX_REQUEUES = 3;
+	/** Columns ahead searched for extra breaks and placements; requeues of one column before it is left to AUDIT. */
+	private static final int LOOKAHEAD = 8, MAX_REQUEUES = 3;
 
 	private enum Phase { PLAN, WALK, MINE, PLACE, DONE, FAILED }
 
@@ -115,7 +111,7 @@ public final class ColumnEditor implements Activity {
 	private final Map<Integer, ColumnEdit> byKey = new HashMap<>();
 	private final Map<Integer, Integer> requeues = new HashMap<>();
 	private long tickCount;
-	private int burstBreaks, burstRefused, reverts;
+	private int burstBreaks, burstPlaces, burstRefused, reverts;
 	private boolean reported;
 
 	private record Op(boolean mine, BlockPos pos, String item) {}
@@ -127,6 +123,8 @@ public final class ColumnEditor implements Activity {
 	private final Set<Integer> edited = new HashSet<>();
 	private final Walker.Options walkOptions;
 	private final int[] rotate = {0};
+	private final BreakEngine breaker;
+	private final PlaceEngine placer;
 	private Predicate<String> surplus;
 	private Map<String, Integer> demand;
 
@@ -159,6 +157,8 @@ public final class ColumnEditor implements Activity {
 		if (filler != null) scaffold.add(filler);
 		this.walkOptions = new Walker.Options(Mode.BALANCED, true, true, false, false, Set.copyOf(scaffold), Set.of(), false, 10_000, true);
 		this.surplus = this::defaultSurplus;
+		this.breaker = new BreakEngine(this, Hands.INPUT_PRIORITY, Hands.INVENTORY_PRIORITY);
+		this.placer = new PlaceEngine(this, Hands.INPUT_PRIORITY, Hands.INVENTORY_PRIORITY, cell.airplace());
 	}
 
 	/**
@@ -186,7 +186,7 @@ public final class ColumnEditor implements Activity {
 				if (!watch.isEmpty()) return Status.RUNNING;
 				if (!reported) {
 					reported = true;
-					LOG.info("ColumnEditor: load done in {} ticks: {} burst breaks ({} refused), {} reverts", tickCount, burstBreaks, burstRefused, reverts);
+					LOG.info("ColumnEditor: load done in {} ticks: {} burst breaks, {} burst placements ({} refused), {} reverts", tickCount, burstBreaks, burstPlaces, burstRefused, reverts);
 				}
 				return Status.DONE;
 			}
@@ -212,7 +212,7 @@ public final class ColumnEditor implements Activity {
 				} else if (tickCount - w.born > BURST_SHOW_TICKS) {
 					it.remove();
 					burstRefused++;
-					reverted(w, "burst break refused");
+					reverted(w, w.mine ? "burst break refused" : "burst placement refused");
 				}
 				continue;
 			}
@@ -323,7 +323,7 @@ public final class ColumnEditor implements Activity {
 			if (!walkToward(px, py, null)) nextColumn("not loaded");
 			return;
 		}
-		Op next = nextOp(e, px, py, s);
+		Op next = nextOp(e, px, py, s, false);
 		if (phase == Phase.FAILED) return;
 		if (next == null) {
 			nextColumn(null);
@@ -360,9 +360,9 @@ public final class ColumnEditor implements Activity {
 
 	/**
 	 * The next block to mine or place in the column, or null when it matches. Sets FAILED (missing item) when the block
-	 * to place is not carried.
+	 * to place is not carried; with {@code peek} nothing is set and such a step is null too.
 	 */
-	private Op nextOp(ColumnEdit e, int px, int py, Surface s) {
+	private Op nextOp(ColumnEdit e, int px, int py, Surface s, boolean peek) {
 		int h = e.dead() ? cell.floorLevel() : e.want().level();
 		boolean any = e.dead() || e.want().any();
 		if (e.dead()) {
@@ -381,22 +381,22 @@ public final class ColumnEditor implements Activity {
 		if ((cell.airplace() || s.level() + 1 == h) && !any) {
 			item = ctx.task.palette.get(e.want().color());
 			if (item == null) {
-				fail("no palette item for color " + e.want().color(), null);
+				if (!peek) fail("no palette item for color " + e.want().color(), null);
 				return null;
 			}
 			Integer color = WorldView.mapColor(item);
 			if (color == null || color == 0) {
-				fail("palette item " + item + " has no map color", null);
+				if (!peek) fail("palette item " + item + " has no map color", null);
 				return null;
 			}
 			if (Inventory.count(item) <= 0) {
-				fail("missing " + item, item);
+				if (!peek) fail("missing " + item, item);
 				return null;
 			}
 		} else {
 			item = support();
 			if (item == null) {
-				fail("no support block carried", ctx.task.filler);
+				if (!peek) fail("no support block carried", ctx.task.filler);
 				return null;
 			}
 		}
@@ -408,16 +408,21 @@ public final class ColumnEditor implements Activity {
 		List<String> order = new ArrayList<>();
 		order.add("minecraft:dirt");
 		if (ctx.task.filler != null) order.add(Hands.id(ctx.task.filler));
-		for (String item : order) if (placeable(item) && Inventory.count(item) > 0) return item;
+		for (String item : order) if (placeable(item) && !falls(item) && Inventory.count(item) > 0) return item;
 		for (String item : new LinkedHashSet<>(ctx.task.palette.values())) {
 			String id = Hands.id(item);
-			if (order.contains(id) || !placeable(id) || Inventory.count(id) <= 0) continue;
+			if (order.contains(id) || !placeable(id) || falls(id) || Inventory.count(id) <= 0) continue;
 			if (surplus.test(id)) return id;
 		}
 		return null;
 	}
 
 	private final Map<String, Boolean> placeable = new HashMap<>();
+
+	/** With air placing, a support must not fall itself (it would need one of its own). */
+	private boolean falls(String item) {
+		return cell.airplace() && PlaceEngine.falls(Hands.block(item));
+	}
 
 	/** A block item with a map color other than NONE. */
 	private boolean placeable(String item) {
@@ -456,22 +461,8 @@ public final class ColumnEditor implements Activity {
 	 */
 	private Vec3 hit(Op op, Vec3 eyes) {
 		if (op.mine()) return BlockBreaker.point(op.pos());
-		if (cell.airplace()) return facePoint(op.pos(), face(op.pos(), eyes));
+		if (cell.airplace()) return Faces.middle(op.pos(), Faces.toward(op.pos(), eyes));
 		return Vec3.atCenterOf(op.pos()).add(0, -0.5, 0);
-	}
-
-	/** The middle of a block face. */
-	private static Vec3 facePoint(BlockPos pos, org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction face) {
-		double x = 0.5, y = 0.5, z = 0.5;
-		switch (face) {
-			case UP -> y = 1;
-			case DOWN -> y = 0;
-			case EAST -> x = 1;
-			case WEST -> x = 0;
-			case SOUTH -> z = 1;
-			case NORTH -> z = 0;
-		}
-		return new Vec3(pos.getX() + x, pos.getY() + y, pos.getZ() + z);
 	}
 
 	/** Whether the op can be clicked from these eyes with the feet at (fx, fy, fz). */
@@ -481,18 +472,18 @@ public final class ColumnEditor implements Activity {
 		if ((int) Math.floor(fx) == pos.getX() && (int) Math.floor(fz) == pos.getZ()) return false;
 		Vec3 hit = hit(op, eyes);
 		if (eyes.distanceTo(hit) > Rotations.reach() - 0.05) return false;
-		if (op.mine()) return Hands.clear(eyes, hit, pos);
+		if (op.mine()) return Sight.clear(eyes, hit, pos);
 		if (cell.airplace()) {
 			// airplace: any face in reach and in sight, the block clear of the body
 			AABB body = new AABB(fx - 0.3, fy, fz - 0.3, fx + 0.3, fy + 1.8, fz + 0.3);
 			if (body.intersects(new AABB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1))) return false;
-			return Hands.clear(eyes, hit, pos);
+			return Sight.clear(eyes, hit, pos);
 		}
 		// The UP face is clicked from above only
 		if (hit.y() > eyes.y() - 0.1) return false;
 		AABB body = new AABB(fx - 0.3, fy, fz - 0.3, fx + 0.3, fy + 1.8, fz + 0.3);
 		if (body.intersects(new AABB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1))) return false;
-		return Hands.clear(eyes, hit, pos, pos.below());
+		return Sight.clear(eyes, hit, pos, pos.below());
 	}
 
 	/**
@@ -597,144 +588,86 @@ public final class ColumnEditor implements Activity {
 			changed();
 			return;
 		}
-		int state = getBlockStateId(pos.getX(), pos.getY(), pos.getZ());
-		Block block = States.block(state);
-		// The fastest of pickaxe, shovel, axe (or any other hotbar stack), never a tool worn down to its reserve nor the map
-		int mapSlot = Hotbar.HOTBAR_START + Hands.MAP_HOTBAR;
-		int reserve = ctx.settings.toolReserve;
-		int slot = Tools.bestHotbarSlot(block, st -> st == null || (Hands.itemId(st) != null && !Hands.itemId(st).equals("minecraft:filled_map")
-			&& (Items.durability(st) < 0 || Items.durability(st) > reserve)));
-		if (slot == mapSlot) slot = -1;
-		int need = slot < 0 ? -1 : Tools.breakTicks(block, Hotbar.stack(slot));
-		if (need < 0) {
-			nextColumn("cannot mine " + block.name());
-			return;
-		}
-		if (ticks > need * 3 + 40) {
-			opFailed("mining timed out at " + pos.toShortString());
-			return;
-		}
 		if (!reachable(op, eyes(), BOT.getX(), BOT.getY(), BOT.getZ())) {
 			phase = Phase.PLAN;
 			return;
 		}
-		if (slot >= 0 && !Hotbar.hold(this, slot, Hands.INVENTORY_PRIORITY)) return;
-		Hands.submit(this, BlockBreaker.click(Input.builder(), pos), BlockBreaker.aim(pos));
-		if (need == 1 && ctx.settings.instantBreaks > 1 && slot == Hotbar.HOTBAR_START + Hotbar.selected()) burst(Hotbar.stack(slot));
+		BreakEngine.Result r = breaker.tick(pos, this::toolAllowed, BreakEngine.perTick() > 1 ? breakCandidates() : List.of(),
+			p -> !watching(p) && Hands.fits(Hands.drop(WorldView.block(p))));
+		if (r.status() == BreakEngine.Status.NO_TOOL) {
+			nextColumn("cannot mine " + WorldView.block(pos));
+			return;
+		}
+		if (ticks > r.ticks() * 3 + 40) {
+			opFailed("mining timed out at " + pos.toShortString());
+			return;
+		}
+		for (BlockPos extra : r.extra()) {
+			watch.add(new Watch(extra, true, keyOf(extra), tickCount, false));
+			burstBreaks++;
+		}
+	}
+
+	/** A hotbar stack mining may use: the hand, or anything but the map and a tool worn down to its reserve. */
+	private boolean toolAllowed(ItemStack st) {
+		if (st == null) return true;
+		String id = Hands.itemId(st);
+		return id != null && !id.equals("minecraft:filled_map") && (Items.durability(st) < 0 || Items.durability(st) > ctx.settings.toolReserve);
 	}
 
 	/**
-	 * Breaks up to {@code instantBreaks - 1} more blocks this tick, besides the op's (clicked through the input
-	 * manager): blocks the held tool breaks instantly, in reach and in sight, that the load mines anyway - lower blocks
-	 * of this column, then the tops of the next columns. One START_DESTROY_BLOCK each, numbered from ZenithProxy's
-	 * prediction sequence so the server's acks stay in step.
+	 * Blocks the load mines anyway, for the break engine to take in the same tick: lower blocks of this column, then
+	 * the blocks above the wanted level of the next columns, top first (one group per column).
 	 */
-	private void burst(ItemStack tool) {
-		Vec3 eyes = eyes();
-		List<BlockPos> batch = new ArrayList<>();
-		batch.add(op.pos());
-		int max = Math.min(8, ctx.settings.instantBreaks);
-		for (int j = index; j < edits.size() && j < index + BURST_LOOKAHEAD && batch.size() < max; j++) {
+	private List<List<BlockPos>> breakCandidates() {
+		List<List<BlockPos>> groups = new ArrayList<>();
+		for (int j = index; j < edits.size() && j < index + LOOKAHEAD; j++) {
 			ColumnEdit c = edits.get(j);
 			int px = MapGeometry.px(c.key()), py = MapGeometry.py(c.key());
 			Surface s = ctx.world.at(px, py);
 			if (s == null) continue;
 			int h = c.dead() ? cell.floorLevel() : c.want().level();
-			for (int level = s.level(); level > h && batch.size() < max; level--) {
-				BlockPos pos = cell.surface(px, py, level);
-				if (batch.contains(pos)) continue;
-				if (watching(pos) || !burstable(pos, tool, eyes, batch)) break; // the ones below stay behind it
-				batch.add(pos);
-			}
+			List<BlockPos> group = new ArrayList<>();
+			for (int level = s.level(); level > h; level--) group.add(cell.surface(px, py, level));
+			if (!group.isEmpty()) groups.add(group);
 		}
-		if (batch.size() < 2) return;
-		var prediction = CACHE.getChunkCache().getBlockStatePredictionHandler();
-		for (int i = 1; i < batch.size(); i++) {
-			BlockPos pos = batch.get(i);
-			try (var p = prediction.startPredicting()) {
-				Proxy.getInstance().getClient().sendAsync(new ServerboundPlayerActionPacket(PlayerAction.START_DESTROY_BLOCK,
-					pos.getX(), pos.getY(), pos.getZ(), face(pos, eyes), p.currentSequence()));
-			}
-			watch.add(new Watch(pos, true, keyOf(pos), tickCount, false));
-			burstBreaks++;
-		}
-	}
-
-	/** Whether a block can join a burst: instant with this tool, in reach and sight, room for its drop, not under the bot. */
-	private boolean burstable(BlockPos pos, ItemStack tool, Vec3 eyes, List<BlockPos> batch) {
-		if ((int) Math.floor(BOT.getX()) == pos.getX() && (int) Math.floor(BOT.getZ()) == pos.getZ()) return false;
-		int state = getBlockStateId(pos.getX(), pos.getY(), pos.getZ());
-		if (States.isAir(state) || States.destroySpeed(state) < 0) return false;
-		if (Tools.breakTicks(States.block(state), tool) != 1) return false;
-		Vec3 hit = BlockBreaker.point(pos);
-		if (eyes.distanceTo(hit) > Rotations.reach() - 0.05) return false;
-		BlockPos[] ignore = new BlockPos[batch.size() + 1];
-		for (int i = 0; i < batch.size(); i++) ignore[i] = batch.get(i);
-		ignore[batch.size()] = pos;
-		if (!Hands.clear(eyes, hit, ignore)) return false;
-		return Hands.fits(Hands.drop(WorldView.block(pos)));
-	}
-
-	/** The block's face toward the eyes. */
-	private static org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction face(BlockPos pos, Vec3 eyes) {
-		double dx = eyes.x() - (pos.getX() + 0.5), dy = eyes.y() - (pos.getY() + 0.5), dz = eyes.z() - (pos.getZ() + 0.5);
-		double ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
-		if (ay >= ax && ay >= az) return dy > 0 ? org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.UP
-			: org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.DOWN;
-		if (ax >= az) return dx > 0 ? org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.EAST
-			: org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.WEST;
-		return dz > 0 ? org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.SOUTH
-			: org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.NORTH;
-	}
-
-	/**
-	 * Airplace ({@code settings.airplace}): the block goes into the air at its level, nothing under it. Looks at the middle of the
-	 * target's face toward the eyes, and once the server has that look (sent the tick before), sends the use-item-on
-	 * for the target block itself - the server places into a clicked block that is replaceable (air) - plus the swing.
-	 * Numbered from ZenithProxy's prediction sequence like its own clicks.
-	 */
-	private void airplacing(BlockPos target) {
-		if (clicks > 0 && ticks < PLACE_WAIT) return; // Waiting for the server
-		if (clicks >= PLACE_CLICKS) {
-			opFailed("airplace refused at " + target.toShortString());
-			return;
-		}
-		if (ticks > PLACE_WAIT * (PLACE_CLICKS + 4)) {
-			opFailed("could not airplace " + op.item());
-			return;
-		}
-		int held = Hands.holdItem(this, op.item(), ctx.settings.tools, rotate);
-		if (held < 0) {
-			fail("missing " + op.item(), op.item());
-			return;
-		}
-		if (held == 0) return;
-		Vec3 eyes = eyes();
-		if (!reachable(op, eyes, BOT.getX(), BOT.getY(), BOT.getZ())) {
-			phase = Phase.PLAN;
-			return;
-		}
-		var face = face(target, eyes);
-		Vec3 hit = facePoint(target, face);
-		Rotations.Rotation look = Rotations.to(hit);
-		Hands.submit(this, Input.builder(), look);
-		float dyaw = plugin.kelvinlby.mapartist.navigate.geom.Mth.wrapDegrees(BOT.getYaw() - look.yaw());
-		if (Math.abs(dyaw) > 3 || Math.abs(BOT.getPitch() - look.pitch()) > 3) return; // the look goes out this tick
-		var prediction = CACHE.getChunkCache().getBlockStatePredictionHandler();
-		var client = Proxy.getInstance().getClient();
-		try (var p = prediction.startPredicting()) {
-			client.sendAsync(new ServerboundUseItemOnPacket(target.getX(), target.getY(), target.getZ(), face, Hand.MAIN_HAND,
-				(float) (hit.x() - target.getX()), (float) (hit.y() - target.getY()), (float) (hit.z() - target.getZ()), false, false,
-				p.currentSequence()));
-		}
-		client.sendAsync(ServerboundPunchPacket.INSTANCE);
-		clicks++;
-		ticks = 0;
+		return groups;
 	}
 
 	/** The column key of a block of the cell. */
 	private int keyOf(BlockPos pos) {
 		return MapGeometry.key(cell.pixelX(pos.getX()), cell.pixelY(pos.getZ()));
+	}
+
+	/** Stacks that place an item (a palette key counts every block of its color), in a slot the edit may use. */
+	private static Predicate<ItemStack> stacksOf(String item) {
+		return st -> {
+			String id = Hands.itemId(st);
+			return id != null && !Inventory.protectedItem(id) && item.equals(Items.key(id));
+		};
+	}
+
+	/** A place request for an op: against the block below on the ground, into the air with air placing. */
+	private PlaceEngine.Request request(Op o) {
+		return new PlaceEngine.Request(o.pos(), stacksOf(o.item()), cell.airplace() ? null : Direction.DOWN);
+	}
+
+	/**
+	 * The next columns' placements, for the place engine to send in the same tick in printer mode: each column's next
+	 * step when it is a placement of a carried block not already under way.
+	 */
+	private List<PlaceEngine.Request> placeCandidates() {
+		List<PlaceEngine.Request> out = new ArrayList<>();
+		for (int j = index + 1; j < edits.size() && j < index + LOOKAHEAD; j++) {
+			ColumnEdit c = edits.get(j);
+			int px = MapGeometry.px(c.key()), py = MapGeometry.py(c.key());
+			Surface s = ctx.world.at(px, py);
+			if (s == null) continue;
+			Op o = nextOp(c, px, py, s, true);
+			if (o == null || o.mine() || watching(o.pos())) continue;
+			out.add(request(o));
+		}
+		return out;
 	}
 
 	private void placing() {
@@ -744,33 +677,58 @@ public final class ColumnEditor implements Activity {
 			changed();
 			return;
 		}
-		if (cell.airplace()) {
-			airplacing(target);
-			return;
-		}
 		if (clicks > 0 && ticks < PLACE_WAIT) return; // Waiting for the server
 		if (clicks >= PLACE_CLICKS) {
 			opFailed("placement refused at " + target.toShortString());
 			return;
 		}
 		if (ticks > PLACE_WAIT * (PLACE_CLICKS + 4)) {
-			opFailed("could not hold " + op.item());
+			opFailed("could not place " + op.item());
 			return;
 		}
-		int held = Hands.holdItem(this, op.item(), ctx.settings.tools, rotate);
-		if (held < 0) {
-			fail("missing " + op.item(), op.item());
-			return;
+		// Manual placing holds the item; the printer only needs it in a block slot of the hotbar (it selects it itself)
+		if (PlaceEngine.manual() || !Hands.inBlockHotbar(op.item(), ctx.settings.tools)) {
+			int held = Hands.holdItem(this, op.item(), ctx.settings.tools, rotate);
+			if (held < 0) {
+				fail("missing " + op.item(), op.item());
+				return;
+			}
+			if (held == 0) return;
 		}
-		if (held == 0) return;
 		if (!reachable(op, eyes(), BOT.getX(), BOT.getY(), BOT.getZ())) {
 			phase = Phase.PLAN;
 			return;
 		}
-		BlockPlacer.Placement p = BlockPlacer.against(target, Direction.DOWN, null);
-		Hands.submit(this, BlockPlacer.click(Input.builder(), p), p.rotation());
-		clicks++;
-		ticks = 0;
+		PlaceEngine.Result r = placer.tick(request(op), PlaceEngine.perTick() > 1 ? placeCandidates() : List.of());
+		for (BlockPos extra : r.sent()) {
+			if (extra.equals(target)) continue;
+			watch.add(new Watch(extra, false, keyOf(extra), tickCount, false));
+			burstPlaces++;
+		}
+		switch (r.status()) {
+			case SENT -> {
+				clicks++;
+				ticks = 0;
+			}
+			case NO_ITEM -> fail("missing " + op.item(), op.item());
+			case NO_FACE -> opFailed("nothing to place against at " + target.toShortString());
+			case NEEDS_SUPPORT -> {
+				// A falling block over air: a support goes under it first
+				String item = support();
+				if (item == null) {
+					fail("no support block carried", ctx.task.filler);
+					return;
+				}
+				if (++ops > MAX_OPS) {
+					nextColumn("too many steps");
+					return;
+				}
+				op = new Op(false, target.below(), item);
+				start(Phase.PLACE);
+			}
+			default -> {
+			}
+		}
 	}
 
 	private void opFailed(String why) {

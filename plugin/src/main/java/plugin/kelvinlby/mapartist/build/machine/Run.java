@@ -149,6 +149,8 @@ final class Run {
 			c.planner = new BuildPlanner(record.task.blueprintBytes(), record.task.palette, record.task.filler);
 			c.planner.airplace(record.task.settings.airplace);
 			c.planner.keys(plugin.kelvinlby.mapartist.build.io.Items::key);
+			c.planner.falls(item -> plugin.kelvinlby.mapartist.interact.PlaceEngine.falls(
+				com.zenith.mc.block.BlockRegistry.REGISTRY.get(item.startsWith("minecraft:") ? item.substring(10) : item)));
 			pixelsVerified = -1;
 		}
 		return c.planner;

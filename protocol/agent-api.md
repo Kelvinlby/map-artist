@@ -42,11 +42,28 @@ view (`player.platformPos`), so the platform's place in the world stays unknown.
 | `configured` | `false` (the default) until the rest describes a built platform; the agent reports `status.platform: false` and answers `PUT /v2/task` with `503` |
 | `a`, `b` | the map cell: the map covers X `[128a−64, 128a+63]`, Z `[128b−64, 128b+63]` |
 | `groundY` | Y of the floor block: the ground, or a platform of any block (glass, sea lantern...). The build uses `groundY−1 .. groundY+2`, digging into the floor; with `airplace`, the four blocks above it, the floor untouched. Stations stand on `groundY+1` |
-| `airplace` | airplace every block (the server must allow placing against air): no supports, nothing dug |
+| `airplace` | airplace every block (the server must allow placing against air): no supports, nothing dug; a falling block (sand, gravel, concrete powder) over air gets one filler block under it first |
 | `xpBath` | the xp bath of doc/platform.md §3 is built; without it no tool is mended |
 | `filler` | item used for supports and references (restock chest R0) |
 
 From it the agent places every station of doc/platform.md §2: restock chests R0.. at `(128a+2+3·⌊i/20⌋, groundY+1, 128b+66+2·(i mod 20))`, holding the filler, `minecraft:map`, `minecraft:glass_pane`, then each distinct palette value by color id (a palette value of `"color:<id>"` makes its chest take any block of that color); dump, food and product chests and the cartography table at `x = 128a−2`, `z = 128b+66, 68, 70, 72`; the xp bath feet at `(128a−3, groundY+1, 128b+76)`; the spawn point at `(128a−2, groundY+1, 128b+80)`. Edit the file only while ZenithProxy is stopped (it saves the config at shutdown); the operator keeps the platforms of different agents apart (doc/platform.md §4), since the website cannot see them.
+
+## The block engines (agent config only)
+
+Next to `platform`, the same file holds how this agent breaks and places blocks. It depends on the server (its rules and anticheat), not on the task, so no task carries it:
+
+```json
+"engine": {"rotationBreak": false, "multiBreak": 3, "rotationPlace": true, "multiPlace": 9}
+```
+
+| field | default | meaning |
+|---|---|---|
+| `rotationBreak` | `false` | breaking needs the look on each block: `true` breaks one block per tick (`multiBreak` counts as 1); `false` sends the extra blocks as dig packets without turning |
+| `multiBreak` | `3` | blocks broken in one tick when the held tool (Efficiency, Haste or a beacon included) breaks them instantly: the current one plus others in reach and sight; at least 1 |
+| `rotationPlace` | `true` | placing needs the look on each block: `true` places one block at a time, turned to it (`multiPlace` counts as 1); `false` places litematica-printer style from the hotbar without turning |
+| `multiPlace` | `9` | with `rotationPlace: false`, placements per tick and per 310 ms window, blocks of different items mixed as long as each is in the hotbar. The printer's other defaults are fixed: the click hits the nearest point of a face (0.05 inside its edges) within reach, a solid support's face must face the player, no line-of-sight check, a block is not tried again for 10 ticks |
+
+Edit it only while ZenithProxy is stopped, like `platform`.
 
 ## Routes
 
@@ -123,7 +140,7 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
 }
 ```
 
-The agent builds it on its configured platform (above). Fields of version 1 (`platform`, `restockChests`, `filler`, the station positions) are ignored.
+The agent builds it on its configured platform (above), with its configured block engines. Fields of version 1 (`platform`, `restockChests`, `filler`, the station positions) and `settings.instantBreaks` (now the agent's `engine.multiBreak`) are ignored.
 
 | field | type | meaning |
 |---|---|---|
@@ -147,7 +164,6 @@ The agent builds it on its configured platform (above). Fields of version 1 (`pl
 | `onStranger` | `"IGNORE"` | `IGNORE`, `PAUSE` or `DISCONNECT` when a stranger comes into visual range |
 | `cleanup` | `"LEAVE"` | `LEAVE` or `RECOVER` (mine the platform's blocks back into their chests) |
 | `tools` | `[]` | one extra tool item id for hotbar 3, e.g. `minecraft:shears` (pickaxe, shovel and axe are always part of the kit; later entries are ignored) |
-| `instantBreaks` | `3` | blocks broken in one tick when the held tool breaks them instantly (the current one plus others in reach); `1` = one at a time, at most `8` |
 | `spareTool` | `false` | carry one spare non-mending pickaxe |
 | `shulkers` | `0` | shulker palettes; not implemented yet, must be `0` |
 | `sprintJump` | `true` | sprint-jump on walks over 20 m |

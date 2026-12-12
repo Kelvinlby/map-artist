@@ -327,6 +327,23 @@ public final class BuildPlanner {
 		peak = null;
 	}
 
+	/** Items whose block falls when nothing holds it up (sand, gravel, concrete powder...); none by default. */
+	private java.util.function.Predicate<String> falls = item -> false;
+
+	/**
+	 * Sets which items fall. With airplace a falling color over air gets one support block (filler) under it first, as
+	 * the place engine does it.
+	 */
+	public void falls(java.util.function.Predicate<String> falls) {
+		this.falls = falls == null ? item -> false : falls;
+		peak = null;
+	}
+
+	/** Whether the color's palette item falls (tokens and unknown colors do not count). */
+	private boolean fallingColor(int color) {
+		return color >= 0 && color != ColumnReq.ANY && palette.containsKey(color) && falls.test(palette.get(color));
+	}
+
 	/** The level a dead column is mined down to. */
 	public int floorLevel() {
 		return airplace ? EMPTY : GROUND;
@@ -474,8 +491,8 @@ public final class BuildPlanner {
 				boolean placedColor = color[k] >= 0 && (airplace || level[k] >= 2 || color[k] != 1);   // not the untouched grass
 				if (placedColor) now[color[k]]++;
 				// supports: blocks above the ground under a color top, or the whole stack of a reference; with airplace,
-				// one block per reference and none under a color
-				if (airplace) fill += color[k] == FILL ? 1 : 0;
+				// one block per reference and one under a falling color above level 0
+				if (airplace) fill += color[k] == FILL || level[k] > 0 && fallingColor(color[k]) ? 1 : 0;
 				else fill += Math.max(0, level[k] - GROUND - (placedColor && level[k] >= 2 ? 1 : 0));
 			}
 			for (int c = 0; c < 64; c++) maxCol[c] = Math.max(maxCol[c], now[c]);
@@ -541,6 +558,8 @@ public final class BuildPlanner {
 		if (at != null && !keep) mined.add(drop(at));
 		if (keep) return new Ops(mined, List.of());
 		List<String> places = new ArrayList<>();
+		// a falling color over air: a support under it first (level 0 stands on the floor)
+		if (want > 0 && fallingColor(col) && airplaceItemAt(s, want - 1) == null) places.add(null);
 		places.add(col == ColumnReq.ANY ? null : itemOf(col));
 		return new Ops(mined, places);
 	}
