@@ -12,14 +12,6 @@ export type LinkState =
   | 'unauthorized' // agent rejected the token
   | 'incompatible'; // agent speaks another protocol version
 
-/** An agent's home platform (doc/platform.md): the map cell it builds in. */
-export interface AgentCellView {
-  a: number;
-  b: number;
-  groundY: number;
-  xpBath: boolean;
-}
-
 /** One registered agent as the UI sees it. Never includes the token; `url` only for admins. */
 export interface AgentView {
   id: number;
@@ -35,7 +27,6 @@ export interface AgentView {
   settings: AgentSettings | null;
   /** The agent's most recent task events, oldest first. Kept in memory only. */
   taskEvents: TaskEventRecord[];
-  cell: AgentCellView | null;
 }
 
 /** A task event as received by the website. */
@@ -50,7 +41,6 @@ export interface NewAgent {
   name: string;
   url: string;
   token: string;
-  cell?: AgentCellView | null;
 }
 
 /** Live view of one agent for the visualizer (SSE `agents` event on /api/live). */
@@ -59,8 +49,6 @@ export interface LiveAgent extends AgentView {
   walked: number;
   /** Map rows whose 128 pixels all match the blueprint (or pixelsVerified / 128 for tasks the website did not send). */
   rowsFinal: number;
-  /** Recent positions (x, z), oldest first. */
-  trail: [number, number][];
   /** Version of the agent's map colors; changes when new colors arrive (SSE `map` event). */
   mapVersion: number;
   /** The queue task the agent runs, when it came from this website. */

@@ -90,8 +90,8 @@ test('rejects a bad task and unknown agents', async () => {
   assert.equal((await call('POST', '/agents/999/task/release-control')).status, 404);
 });
 
-test('the dispatcher sends queued maps to an idle agent with a home platform and follows them to done', async () => {
-  assert.equal((await call('PUT', `/agents/${agentId}/cell`, { a: 3, b: 4, groundY: -61, xpBath: false })).status, 200);
+test('the dispatcher sends queued maps to an idle agent with a platform and follows them to done', async () => {
+  assert.equal(hub.get(agentId)?.status?.platform, true);
   const map = Buffer.alloc(16384, 28 * 4 + 2).toString('base64');
   const created = await call('POST', '/projects', { name: 'red', gridW: 2, gridH: 1, palette: { '28': 'minecraft:red_concrete' }, maps: [map, map] });
   assert.equal(created.status, 201);
@@ -107,8 +107,9 @@ test('the dispatcher sends queued maps to an idle agent with a home platform and
   assert.equal(sent.filter((id) => id.startsWith('ma-t')).length, 2);
   const status = hub.get(agentId)!.status!;
   assert.equal(status.task!.state, 'DONE');
-  // the mock walks the platform of cell (3, 4): x near 384, z near 512
-  assert.ok(Math.abs(status.player!.x - 384) < 80 && Math.abs(status.player!.z - 512) < 200, JSON.stringify(status.player));
+  // the agent reports how far it walked, never where it is
+  assert.ok(status.task!.metersWalked > 0, JSON.stringify(status.task));
+  assert.ok(!('x' in status.player!) && !('z' in status.player!), JSON.stringify(status.player));
   const mapRes = await app.hub.getTaskMap(agentId);
   assert.equal(mapRes!.colors, map);
 });

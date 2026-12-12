@@ -1,4 +1,4 @@
-# Agent API, protocol version 1
+# Agent API, protocol version 2
 
 The contract between the MapArtist **website** (`website/`) and each **agent** (a ZenithProxy running the plugin in `plugin/`). This file is the source of truth. The implementations are:
 
@@ -8,32 +8,58 @@ The contract between the MapArtist **website** (`website/`) and each **agent** (
 
 Change the spec and all of them in the same commit.
 
+**No world coordinate crosses this API.** Each agent builds on one fixed platform (doc/platform.md), set only in its own
+config file (`platform`, below) and never readable over the API. The agent derives every chest and station position from
+it. Requests carry what to build (blueprint, palette, policies); responses report progress in map terms (rows, pixels,
+trips) and distances, never positions.
+
 ## Transport
 
 - The website connects to the agent: plain HTTP/1.1, JSON bodies (`application/json`, UTF-8).
 - The agent listens on `api.host:api.port` from its `plugins/map-artist/config.json`, default `127.0.0.1:8686`. To reach an agent on another machine, bind it to a reachable address and protect the port (firewall, VPN such as Tailscale, or an SSH tunnel). Traffic is not encrypted by the agent itself.
+- Every route is under `/v2/`. An agent also answers `GET /v1/info` (with `protocol: 2`), so a website of protocol 1 shows it as incompatible rather than unreachable.
 - Every request carries `Authorization: Bearer <api.token>`. The agent generates the token on first launch and stores it in its config. A missing or wrong token gets `401`.
-- Errors are `{"error": "<message>"}` with a 4xx/5xx status: `400` bad body, `401` bad token, `404` unknown route, `405` wrong method, `409` conflict (a task is already running), `503` the agent cannot run tasks (its build machine is not loaded).
+- Errors are `{"error": "<message>"}` with a 4xx/5xx status: `400` bad body, `401` bad token, `404` unknown route, `405` wrong method, `409` conflict (a task is already running), `503` the agent cannot run tasks (its build machine is not loaded, or it has no platform configured).
 
 ## Versioning
 
-- `protocol` in `GET /v1/info` is the major version. Any change that an older peer would misread (removed or renamed field, changed meaning, new required request field) bumps it, and the URL prefix moves with it (`/v2/...`).
+- `protocol` in `GET /v2/info` is the major version. Any change that an older peer would misread (removed or renamed field, changed meaning, new required request field) bumps it, and the URL prefix moves with it (`/v3/...`).
 - Adding a response field or a new route is compatible and does not bump the version. Clients ignore fields they do not know.
-- The website checks `protocol` before anything else and refuses an agent with a different version (shown as `incompatible`).
+- The website checks `protocol` before anything else and refuses an agent with a different version (shown as `incompatible`). It falls back to `GET /v1/info` when `/v2/info` is `404`, to tell an older agent from a dead link.
+- Version 2 removed every coordinate: `player.x/y/z` in status, and `platform`, `restockChests`, `filler`, the station positions and `settings.airplace` in a task. It added `status.platform` and `status.task.metersWalked`.
+
+## The platform (agent config only)
+
+`plugins/map-artist/config.json` on the agent holds, next to `api`:
+
+```json
+"platform": {"configured": true, "a": 2, "b": -1, "groundY": -61, "airplace": false, "xpBath": true, "filler": "minecraft:cobblestone"}
+```
+
+| field | meaning |
+|---|---|
+| `configured` | `false` (the default) until the rest describes a built platform; the agent reports `status.platform: false` and answers `PUT /v2/task` with `503` |
+| `a`, `b` | the map cell: the map covers X `[128a−64, 128a+63]`, Z `[128b−64, 128b+63]` |
+| `groundY` | Y of the floor block: the ground, or a platform of any block (glass, sea lantern...). The build uses `groundY−1 .. groundY+2`, digging into the floor; with `airplace`, the four blocks above it, the floor untouched. Stations stand on `groundY+1` |
+| `airplace` | airplace every block (the server must allow placing against air): no supports, nothing dug |
+| `xpBath` | the xp bath of doc/platform.md §3 is built; without it no tool is mended |
+| `filler` | item used for supports and references (restock chest R0) |
+
+From it the agent places every station of doc/platform.md §2: restock chests R0.. at `(128a+2+3·⌊i/20⌋, groundY+1, 128b+66+2·(i mod 20))`, holding the filler, `minecraft:map`, `minecraft:glass_pane`, then each distinct palette value by color id (a palette value of `"color:<id>"` makes its chest take any block of that color); dump, food and product chests and the cartography table at `x = 128a−2`, `z = 128b+66, 68, 70, 72`; the xp bath feet at `(128a−3, groundY+1, 128b+76)`; the spawn point at `(128a−2, groundY+1, 128b+80)`. Edit the file only while ZenithProxy is stopped (it saves the config at shutdown); the operator keeps the platforms of different agents apart (doc/platform.md §4), since the website cannot see them.
 
 ## Routes
 
-### `GET /v1/info`
+### `GET /v2/info`
 
 Identity; cheap, call it first.
 
 ```json
-{"protocol": 1, "agentId": "5b69a48a-...", "pluginVersion": "1.0.0", "mcVersion": "26.3.0"}
+{"protocol": 2, "agentId": "5b69a48a-...", "pluginVersion": "1.0.0", "mcVersion": "26.3.0"}
 ```
 
 `agentId` is a UUID generated on the agent's first launch and kept in its config. It stays the same when the agent's address changes.
 
-### `GET /v1/status`
+### `GET /v2/status`
 
 Snapshot of runtime state.
 
@@ -42,10 +68,11 @@ Snapshot of runtime state.
   "agentId": "5b69a48a-...",
   "moduleEnabled": true,
   "connection": {"online": true, "server": "2b2t.org:25565", "inQueue": false, "queuePosition": 0},
-  "player": {"username": "Steve", "dimension": "minecraft:overworld", "x": 0.5, "y": 64.0, "z": 0.5, "health": 20.0, "food": 20},
+  "platform": true,
+  "player": {"username": "Steve", "dimension": "minecraft:overworld", "health": 20.0, "food": 20},
   "task": {
     "id": "proj3-map7", "state": "BUILD.HOLD", "trip": 3, "trips": 9, "load": 5, "loads": 14, "holdRow": 41,
-    "pixelsVerified": 3640, "defects": 0, "mapId": 4711, "paused": null
+    "pixelsVerified": 3640, "defects": 0, "mapId": 4711, "paused": null, "metersWalked": 5210
   },
   "inventory": {
     "items": {"minecraft:red_concrete": 192, "minecraft:cobblestone": 64},
@@ -56,6 +83,7 @@ Snapshot of runtime state.
 }
 ```
 
+- `platform`: the agent has a platform configured and can take tasks. The website hands queue tasks only to such agents.
 - `player` is `null` while the agent is not connected to a server. Inside it, `username`, `dimension`, `health` and `food` may be `null` while still loading.
 - `task` is the current task (doc/build-state-machine.md §9), or `null` when there is none: none was started, the last one was cleared, or the agent cannot run tasks. A finished task stays visible in a terminal state until it is cleared or replaced.
   - `id`: the task's `taskId`.
@@ -65,9 +93,10 @@ Snapshot of runtime state.
   - `pixelsVerified`: map pixels (of 16384) confirmed to match the blueprint. `defects`: pixels recorded as unfixable.
   - `mapId`: the map item's id once created, else `null`.
   - `paused`: `null`, or `{"reason", "item"}` while paused; `item` is the missing item id for a supply pause, else `null`.
+  - `metersWalked`: horizontal distance the bot moved during the task, in blocks (teleports and respawns not counted).
 - `inventory` is `null` while offline or when the agent cannot run tasks. `items`: count by item id (blocks, maps, panes...). `tools`: every tool carried, with durability left. `food`: food items carried. `totem`: a totem is in the offhand. The scheduler uses it to send supplies before a `PAUSED(supply)` happens. Agents older than this addition omit the field.
 
-### `GET /v1/settings`, `PUT /v1/settings`
+### `GET /v2/settings`, `PUT /v2/settings`
 
 Settings the website controls. `PUT` replaces all of them, saves them to the agent's config file at once, applies them, and returns the saved settings.
 
@@ -75,9 +104,9 @@ Settings the website controls. `PUT` replaces all of them, saves them to the age
 {"enabled": true, "dropDespawnSeconds": 180}
 ```
 
-`enabled` turns the map art module on or off. `dropDespawnSeconds` (default `180`, `10..3600`) is how long the server keeps a dropped item before removing it, a server setting (vanilla: 300); the agent collects every mined block well within it. Send the whole object: a field left out takes its default. Local-only settings (`api.*`, `agentId`) are never readable or writable here.
+`enabled` turns the map art module on or off. `dropDespawnSeconds` (default `180`, `10..3600`) is how long the server keeps a dropped item before removing it, a server setting (vanilla: 300); the agent collects every mined block well within it. Send the whole object: a field left out takes its default. Local-only settings (`api.*`, `agentId`, `platform`) are never readable or writable here.
 
-### `PUT /v1/task`
+### `PUT /v2/task`
 
 Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs one task at a time. The body is a `BuildTask`:
 
@@ -86,39 +115,17 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
   "taskId": "proj3-map7",
   "blueprint": "<base64 of 16384 bytes>",
   "palette": {"28": "minecraft:red_concrete", "29": "minecraft:black_concrete"},
-  "platform": {"a": 2, "b": -1, "groundY": -61},
-  "restockChests": {
-    "minecraft:red_concrete": {"x": 100, "y": -60, "z": -300},
-    "minecraft:black_concrete": {"x": 101, "y": -60, "z": -300},
-    "minecraft:cobblestone": {"x": 102, "y": -60, "z": -300},
-    "minecraft:map": {"x": 103, "y": -60, "z": -300},
-    "minecraft:glass_pane": {"x": 104, "y": -60, "z": -300}
-  },
-  "filler": "minecraft:cobblestone",
-  "dumpChest": {"x": 105, "y": -60, "z": -300},
-  "foodChest": {"x": 106, "y": -60, "z": -300},
-  "productChest": {"x": 107, "y": -60, "z": -300},
-  "cartographyTable": {"x": 108, "y": -60, "z": -300},
-  "xpBath": {"x": 110, "y": -60, "z": -298},
-  "spawnPoint": {"x": 109, "y": -60, "z": -296},
-  "settings": {"holdTicks": 20, "recycle": "SCARCE"}
+  "settings": {"holdTicks": 20, "recycle": "SCARCE", "cleanup": "RECOVER"}
 }
 ```
+
+The agent builds it on its configured platform (above). Fields of version 1 (`platform`, `restockChests`, `filler`, the station positions) are ignored.
 
 | field | type | meaning |
 |---|---|---|
 | `taskId` | string, required | the website's id for the task; echoed as `status.task.id` and in every `task` event |
 | `blueprint` | string, required | base64 of exactly 16384 bytes, one per map pixel, indexed `x + 128·y`; each byte is `colorId·4 + shade` (shade 0 LOW, 1 NORMAL, 2 HIGH) |
-| `palette` | object, required | map color id (decimal string key) → block item id that gives that color, or `"color:<id>"` for **any** block of that map color, for every color the blueprint uses. With a token the agent counts, withdraws, deposits and places blocks by color only: a chest may hold any mix of blocks of that color |
-| `platform` | `{a, b, groundY}` integers, required | the map cell: the map covers X `[128a−64, 128a+63]`, Z `[128b−64, 128b+63]`; `groundY` is the Y of the floor block: the ground, or a platform of any block (glass, sea lantern...). The build uses `groundY−1 .. groundY+2`, digging into the floor; with `settings.airplace`, the four blocks above it, the floor untouched |
-| `restockChests` | object, required | item id (or `"color:<id>"` token) → `{x, y, z}` of the one chest holding it: every palette value, the filler item, `minecraft:map` and `minecraft:glass_pane`. The filler and dirt are always counted as themselves, never as a color. With tokens, `status.inventory.items` and `supply` events name the token (`"color:32": 64`) |
-| `filler` | string, default `minecraft:cobblestone` | item used for supports and references; must have a restock chest |
-| `dumpChest` | `{x, y, z}` | the bot's original items go here; tools and totems come from here |
-| `foodChest` | `{x, y, z}` | food supply |
-| `productChest` | `{x, y, z}` | the locked map is delivered here |
-| `cartographyTable` | `{x, y, z}` | the table used to lock the map |
-| `xpBath` | `{x, y, z}` or `null` | the feet block for mending (its lever is in that block or the one above); `null` when no tool has mending |
-| `spawnPoint` | `{x, y, z}` | where the bot respawns; should be near the stations |
+| `palette` | object, required | map color id (decimal string key) → block item id that gives that color, or `"color:<id>"` for **any** block of that map color, for every color the blueprint uses. With a token the agent counts, withdraws, deposits and places blocks by color only: a chest may hold any mix of blocks of that color. The filler and dirt are always counted as themselves, never as a color. With tokens, `status.inventory.items` and `supply` events name the token (`"color:32": 64`) |
 | `settings` | object, optional | per-task policies, below. Omitted fields take their defaults |
 
 `settings` fields (all optional):
@@ -136,7 +143,6 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
 | `onStranger` | `"IGNORE"` | `IGNORE`, `PAUSE` or `DISCONNECT` when a stranger comes into visual range |
 | `cleanup` | `"LEAVE"` | `LEAVE` or `RECOVER` (mine the platform's blocks back into their chests) |
 | `tools` | `[]` | one extra tool item id for hotbar 3, e.g. `minecraft:shears` (pickaxe, shovel and axe are always part of the kit; later entries are ignored) |
-| `airplace` | `false` | airplace every block (the server must allow placing against air): the four levels sit above the floor, which is never touched; no supports, nothing dug |
 | `instantBreaks` | `3` | blocks broken in one tick when the held tool breaks them instantly (the current one plus others in reach); `1` = one at a time, at most `8` |
 | `spareTool` | `false` | carry one spare non-mending pickaxe |
 | `shulkers` | `0` | shulker palettes; not implemented yet, must be `0` |
@@ -150,13 +156,13 @@ Enum values are upper case and exact. Responses:
 - `200` with the task status (`status.task`, usually in `VALIDATE`) when accepted. The full checks of §1 run in `VALIDATE`; a task that fails them ends in `FAILED` with a `failed` event.
 - `400` when the body is not a well-formed task (not JSON, missing `taskId`, blueprint not 16384 bytes, unknown enum value...).
 - `409` when a task is already running (not in a terminal state). Cancel it first.
-- `503` when the agent cannot run tasks.
+- `503` when the agent cannot run tasks or has no platform configured.
 
-### `DELETE /v1/task`
+### `DELETE /v2/task`
 
 Cancels the current task (state machine §6.2): the bot stops at a safe point, delivers the unlocked map if `settings.deliverOnCancel`, restores its inventory and modules, and the task ends `CANCELLED` with a `cancelled` event. `204` (also when there is no task); `503` when the agent cannot run tasks.
 
-### `GET /v1/task/map`
+### `GET /v2/task/map`
 
 The colors of the current task's map item, for live previews: `200` with
 
@@ -168,11 +174,11 @@ The colors of the current task's map item, for live previews: `200` with
 pixels not drawn yet are `0`. `404` while there is no task or the task has no map (or no map data has arrived yet);
 `503` when the agent cannot run tasks. Agents older than this addition answer `404`.
 
-### `POST /v1/task/release-control`
+### `POST /v2/task/release-control`
 
 Turns the agent's control lock off without stopping the task, so a player can log in and take over the account. The task pauses (`paused` event) while a player controls the account and resumes when control is locked again. `204`; `503` when the agent cannot run tasks.
 
-### `GET /v1/events`
+### `GET /v2/events`
 
 A [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream that stays open.
 

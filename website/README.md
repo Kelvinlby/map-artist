@@ -42,11 +42,12 @@ Users from the shell: `npm run user -- add <name> [--admin] | reset <name> | rol
   Pick the block per color. Only the blueprints go to the server; the image never leaves the browser.
 - **Queue.** Each map is a task. Members' projects are built first come, first served; a member can withdraw their own
   project until it starts. Admins reorder projects, delete them (cancelling running maps), retry failed maps and switch
-  the dispatcher on or off. The dispatcher gives the first queued map to each idle agent that has a **home platform**
-  (a map cell `a, b` and floor Y, set per agent by an admin), with every station position from `doc/platform.md`.
+  the dispatcher on or off. The dispatcher gives the first queued map to each idle agent that reports a **platform**.
+  Platforms are set in each agent's own config and never reach the website: a task holds only the blueprint, the
+  palette and policies, and no coordinate is stored, sent or shown here.
   A running map is a lease: if the agent loses it or is unreachable for 2 minutes, the map goes back to the queue.
-- **Agents.** One card per agent: a top view of its platform (cell, lane, yard) with the bot's position, trail and the
-  map's update disc while holding; the map item as the agent sees it (`GET /v1/task/map`) over a ghost of the
+- **Agents.** One card per agent: a schematic of its platform (cell, lane, yard, drawn relative to the cell) with the
+  bot's standing row and the map's update disc while holding; the map item as the agent sees it (`GET /v2/task/map`) over a ghost of the
   blueprint; the machine state in words; and the three metrics: trip, blocks walked, rows final.
 
 ## Security
@@ -106,8 +107,8 @@ src/
     store.ts            SQLite (node:sqlite), schema migrations
     api.ts              /api routes; http.ts: headers, CSRF, JSON; theme.ts: /theme.css
     auth/               sessions, passwords (scrypt), passkeys, throttling
-    queue/              dispatcher.ts (queue, leases), platform.ts (BuildTask from a home cell)
-    live.ts             live agent data for the visualizer (walked, trail, map colors)
+    queue/              dispatcher.ts (queue, leases), agent-task.ts (BuildTask for a map: no coordinates)
+    live.ts             live agent data for the visualizer (walked, map colors)
     agents/             links to agents: agent-client.ts (one agent), agent-hub.ts (all), sse.ts
   web/          browser UI (React, bundled by Vite)
     pages/              Agents, Queue, Convert, Users, Account

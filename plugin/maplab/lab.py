@@ -2,6 +2,7 @@
 """Map-art lab: the platform of doc/platform.md for cell (0, 0) on the walk lab's superflat world, and a test task.
 
     lab.py platform [kind]   print the server console commands that build and stock the platform
+    lab.py config [kind]     print the plugin config's platform section for this platform
     lab.py task [kind]       print the task JSON (kind: patch (default), tiny, image, colors, landscape)
     lab.py preview [kind]    write out/<kind>.png, the blueprint as the map will show it
     landscape is built on a glass platform in the air (lab.py platform landscape)
@@ -317,19 +318,18 @@ def blueprint(kind):
     return base64.b64encode(bytes(bp)).decode()
 
 
+def platform_config(kind):
+    """The plugin config's platform section: the agent derives every station and chest from it (build/Yard.java)."""
+    return {"configured": True, "a": A, "b": B, "groundY": G, "airplace": GLASS, "xpBath": True, "filler": FILLER}
+
+
 def task(kind):
-    pos = lambda p: {"x": p[0], "y": p[1], "z": p[2]}
+    """The task as the website sends it: no coordinates, the agent's platform supplies the site."""
     pal = palette(kind)
     return {
         "taskId": f"lab-{kind}",
         "blueprint": blueprint(kind),
         "palette": {str(c): pal[c] for c in sorted(pal)},
-        "platform": {"a": A, "b": B, "groundY": G},
-        "restockChests": {item: pos(p) for item, p in restock(kind).items()},
-        "filler": FILLER,
-        "dumpChest": pos(DUMP), "foodChest": pos(FOOD), "productChest": pos(PRODUCT),
-        "cartographyTable": pos(TABLE), "xpBath": pos(BATH), "spawnPoint": pos(SPAWN),
-        "settings": {"airplace": True} if GLASS else {},
     }
 
 
@@ -355,6 +355,8 @@ if __name__ == "__main__":
     elif what == "counts":
         from collections import Counter
         print(Counter((v // 4, v % 4) for v in image()))
+    elif what == "config":
+        print(json.dumps(platform_config(sys.argv[2] if len(sys.argv) > 2 else "patch")))
     elif what == "task":
         print(json.dumps(task(sys.argv[2] if len(sys.argv) > 2 else "patch")))
     else:

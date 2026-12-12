@@ -115,7 +115,7 @@ public final class Mend implements Activity {
 				lever = findLever(ctx.task.xpBath);
 				if (lever == null) {
 					leverMissing = true;
-					ctx.reporter.warn("xp bath lever missing", ctx.task.xpBath.toShortString());
+					ctx.reporter.warn("xp bath lever missing", null);
 					setLeverOn(false);
 					phase = Phase.DONE;
 					return Status.DONE;
@@ -160,7 +160,7 @@ public final class Mend implements Activity {
 				setLeverOn(true);
 				int r = toggle.to(true);
 				if (r < 0) {
-					ctx.reporter.warn("xp bath lever does not switch on", lever.toShortString());
+					ctx.reporter.warn("xp bath lever does not switch on", null);
 					toggle.reset();
 					phase = Phase.OFF;
 				} else if (r > 0) {

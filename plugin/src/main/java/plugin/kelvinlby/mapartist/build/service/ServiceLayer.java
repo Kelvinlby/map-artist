@@ -134,7 +134,7 @@ public final class ServiceLayer {
 			ctx.record.deathTimeMs = when;
 			ctx.record.counters.deaths++;
 			save();
-			ctx.reporter.warn("died", at.toShortString());
+			ctx.reporter.warn("died", null);
 			raise(Kind.DEATH, Priority.EMERGENCY, at.toShortString());
 		});
 	}
@@ -457,7 +457,7 @@ public final class ServiceLayer {
 				Status s = take.tick();
 				if (s != Status.FAILED) return s;
 				foodChestEmptyUntil = System.currentTimeMillis() + FOOD_CHEST_RECHECK_MS;
-				ctx.reporter.warn("food chest empty", chest.toShortString());
+				ctx.reporter.warn("food chest empty", null);
 				ctx.reporter.supply(Map.of(Items.FOOD, 64));
 				return Eat.food() <= 3 ? Status.FAILED : Status.DONE;
 			}

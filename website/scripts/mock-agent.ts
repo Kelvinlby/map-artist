@@ -5,13 +5,15 @@
  *   npm run mock-agent -- --port 8701 --token dev
  *   npm run mock-agent -- --port 8702 --token dev
  *
- * Then add http://127.0.0.1:8701 (token "dev") etc. in the website.
+ * Then add http://127.0.0.1:8701 (token "dev") etc. in the website. `--no-platform` fakes an agent whose config has no
+ * platform yet: it reports `platform: false` and refuses tasks with 503.
  *
- * It accepts a task (PUT /v1/task) and fakes its progress through the machine's states, one step per
+ * It accepts a task (PUT /v2/task) and fakes its progress through the machine's states, one step per
  * `--step-ms` (default 1000): prepare, then per trip its loads (restock, edit, audit) and hold rows, then lock and
- * deliver. It emits `task` events (a warning midway, done at the end), supports DELETE /v1/task (cancelled) and
- * POST /v1/task/release-control (paused for 10 steps, then resumed). The player walks the task's platform like a real
- * build (doc/platform.md: yard, band, lane) and GET /v1/task/map returns a map that fills in from north to south.
+ * deliver. It emits `task` events (a warning midway, done at the end), supports DELETE /v2/task (cancelled) and
+ * POST /v2/task/release-control (paused for 10 steps, then resumed). The player walks a platform like a real build
+ * (doc/platform.md: yard, band, lane), relative to a cell it never reports; status shows only `task.metersWalked`.
+ * GET /v2/task/map returns a map that fills in from north to south.
  */
 
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -37,6 +39,7 @@ const { values } = parseArgs({
     'step-ms': { type: 'string', default: '1000' },
     'status-ms': { type: 'string', default: '1000' },
     trips: { type: 'string', default: '4' },
+    'no-platform': { type: 'boolean', default: false },
   },
 });
 const stepMs = Number(values['step-ms']);
@@ -47,23 +50,15 @@ const port = Number(values.port);
 const token = values.token!;
 const agentId = randomUUID();
 let settings: AgentSettings = { enabled: false, dropDespawnSeconds: 180 };
-const started = Date.now();
+const hasPlatform = !values['no-platform'];
 
 function status(): AgentStatus {
-  const [x, z] = position();
   return {
     agentId,
     moduleEnabled: settings.enabled,
     connection: { online: true, server: 'mock.local:25565', inQueue: false, queuePosition: 0 },
-    player: {
-      username: `mock_${port}`,
-      dimension: 'minecraft:overworld',
-      x,
-      y: task ? task.input.platform.groundY + 1 : 64,
-      z,
-      health: 20,
-      food: 20,
-    },
+    platform: hasPlatform,
+    player: { username: `mock_${port}`, dimension: 'minecraft:overworld', health: 20, food: 20 },
     task: task ? { ...task.status } : null,
     inventory: inventory(),
   };
@@ -93,14 +88,10 @@ interface MockTask {
   bandRows: [number, number];
 }
 
-/** Where the player is: idle it circles near the origin; on a task it walks the platform of doc/platform.md. */
-function position(): [number, number] {
-  if (!task) {
-    const t = (Date.now() - started) / 10_000;
-    return [Math.cos(t) * 20, Math.sin(t) * 20];
-  }
-  const cx = 128 * task.input.platform.a;
-  const cz = 128 * task.input.platform.b;
+/** Where the player is during a task, relative to the cell's center: it walks the platform of doc/platform.md. */
+function position(task: MockTask): [number, number] {
+  const cx = 0;
+  const cz = 0;
   const f = Math.min(1, (Date.now() - task.stepAt) / stepMs);
   const lerp = (a: [number, number], b: [number, number]): [number, number] => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
   const row = (r: number) => cz - 64 + r;
@@ -228,12 +219,26 @@ function step(): void {
 }
 setInterval(step, stepMs);
 
+/** Adds the fake walk to metersWalked, as the real agent counts it; positions stay in here. */
+let lastPos: [number, number] | null = null;
+let walked = 0;
+setInterval(() => {
+  if (!task || TERMINAL.has(task.status.state)) {
+    lastPos = null;
+    return;
+  }
+  const p = position(task);
+  if (lastPos) walked += Math.hypot(p[0] - lastPos[0], p[1] - lastPos[1]);
+  task.status.metersWalked = Math.round(walked);
+  lastPos = p;
+}, 200);
+
 function startTask(input: BuildTask): TaskStatus {
   const t: MockTask = {
     input,
     status: {
       id: input.taskId, state: 'VALIDATE', trip: 0, trips: 0, load: 0, loads: 0, holdRow: 0,
-      pixelsVerified: 0, defects: 0, mapId: null, paused: null,
+      pixelsVerified: 0, defects: 0, mapId: null, paused: null, metersWalked: 0,
     },
     steps: undefined as unknown as Generator<void, void, void>,
     released: 0,
@@ -245,6 +250,8 @@ function startTask(input: BuildTask): TaskStatus {
   };
   t.steps = run(t);
   task = t;
+  walked = 0;
+  lastPos = null;
   t.steps.next(); // enter VALIDATE
   return { ...t.status };
 }
@@ -270,13 +277,14 @@ const server = createServer(async (req, res) => {
   if (!authorized(req)) return json(res, 401, { error: 'Missing or wrong bearer token' });
   const route = `${req.method} ${req.url}`;
   switch (route) {
-    case 'GET /v1/info':
+    case 'GET /v2/info':
+    case 'GET /v1/info': // an older website asks here first
       return json(res, 200, { protocol: PROTOCOL_VERSION, agentId, pluginVersion: 'mock', mcVersion: '26.3.0' });
-    case 'GET /v1/status':
+    case 'GET /v2/status':
       return json(res, 200, status());
-    case 'GET /v1/settings':
+    case 'GET /v2/settings':
       return json(res, 200, settings);
-    case 'PUT /v1/settings': {
+    case 'PUT /v2/settings': {
       const body = await readBody(req);
       try {
         const parsed = JSON.parse(body) as AgentSettings;
@@ -289,7 +297,8 @@ const server = createServer(async (req, res) => {
         return json(res, 400, { error: String(e) });
       }
     }
-    case 'PUT /v1/task': {
+    case 'PUT /v2/task': {
+      if (!hasPlatform) return json(res, 503, { error: 'No platform configured' });
       if (task && !TERMINAL.has(task.status.state)) return json(res, 409, { error: `Task ${task.status.id} is running` });
       let parsed: unknown;
       try {
@@ -301,7 +310,7 @@ const server = createServer(async (req, res) => {
       if (typeof input === 'string') return json(res, 400, { error: input });
       return json(res, 200, startTask(input));
     }
-    case 'DELETE /v1/task':
+    case 'DELETE /v2/task':
       if (task && !TERMINAL.has(task.status.state)) {
         task.status.state = 'CANCELLED';
         task.status.paused = null;
@@ -309,10 +318,10 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(204, { 'Cache-Control': 'no-store' });
       return res.end();
-    case 'GET /v1/task/map':
+    case 'GET /v2/task/map':
       if (!task || task.status.mapId === null) return json(res, 404, { error: 'No map' });
       return json(res, 200, { mapId: task.status.mapId, colors: Buffer.from(task.colors).toString('base64') });
-    case 'POST /v1/task/release-control':
+    case 'POST /v2/task/release-control':
       if (task && !TERMINAL.has(task.status.state) && task.released === 0) {
         task.released = RELEASE_STEPS;
         task.before = task.status.state;
@@ -322,7 +331,7 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(204, { 'Cache-Control': 'no-store' });
       return res.end();
-    case 'GET /v1/events': {
+    case 'GET /v2/events': {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
       streams.add(res);
       let last = '';

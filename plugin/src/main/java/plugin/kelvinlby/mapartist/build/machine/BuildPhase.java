@@ -206,7 +206,7 @@ final class BuildPhase {
 				if (s == Status.DONE) {
 					PreparePhase.recordContents(r, tr.getKey(), ((Containers.Result) r.finished).contents());
 				} else if (!tr.getKey().equals(t.dumpChest)) {
-					r.warn("restock chest full: depositing into the dump chest", Map.of("chest", tr.getKey().toString(), "items", tr.getValue()));
+					r.warn("restock chest full: depositing into the dump chest", Map.of("items", tr.getValue()));
 					r.transfers.add(new AbstractMap.SimpleEntry<>(t.dumpChest, tr.getValue()));
 				} else {
 					r.warn("dump chest full: keeping the items", tr.getValue());

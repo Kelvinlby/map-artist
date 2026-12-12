@@ -1,8 +1,9 @@
 /**
  * The work queue: projects (one image cut into maps) in a stored order, and their tasks (one per map). The dispatcher
- * hands the first queued task, in queue order (FIFO unless an admin reorders), to each idle agent that has a home
- * platform, and keeps each running task as a lease: when the agent loses the task or stays unreachable past
- * LEASE_MS, the task goes back to the queue and is sent again from scratch (the next agent re-checks the cell).
+ * hands the first queued task, in queue order (FIFO unless an admin reorders), to each idle agent that reports a
+ * platform (configured on the agent; the website never knows where it is), and keeps each running task as a lease: when
+ * the agent loses the task or stays unreachable past LEASE_MS, the task goes back to the queue and is sent again from
+ * scratch, to be built on whichever agent's platform takes it next.
  */
 
 import { BLUEPRINT_BYTES, type TaskStatus } from '../../shared/agent-protocol.ts';
@@ -10,7 +11,7 @@ import type { ProjectView, QueueTaskView, QueueView } from '../../shared/website
 import { AgentHttpError } from '../agents/agent-client.ts';
 import type { AgentHub } from '../agents/agent-hub.ts';
 import type { Store, TaskRecord } from '../store.ts';
-import { buildTaskFor } from './platform.ts';
+import { buildTaskFor } from './agent-task.ts';
 
 const TICK_MS = 2_000;
 /** How long a running task survives without contact with its agent. */
@@ -191,9 +192,9 @@ export class Dispatcher {
     const running = this.store.runningTasks();
     const busyAgents = new Set(running.map((t) => t.agentId));
     for (const agent of this.hub.list()) {
-      const cell = this.hub.cell(agent.id);
       const st = agent.status;
-      if (!cell || busyAgents.has(agent.id) || agent.link !== 'online' || !st || !st.connection.online || !st.player) continue;
+      // only agents with a platform in their own config take tasks; the website never learns where it is
+      if (busyAgents.has(agent.id) || agent.link !== 'online' || !st || !st.platform || !st.connection.online || !st.player) continue;
       if (st.task && !TERMINAL.has(st.task.state)) {
         // a task of ours that is no longer assigned to this agent (it went back to the queue): stop it
         if (TASK_ID.test(st.task.id)) this.hub.cancelTask(agent.id).catch(() => {});
@@ -208,7 +209,7 @@ export class Dispatcher {
       const agentTaskId = `ma-t${next.id}-a${attempt}`;
       let task;
       try {
-        task = buildTaskFor(agentTaskId, blueprint, project.palette, cell);
+        task = buildTaskFor(agentTaskId, blueprint, project.palette);
       } catch (e) {
         this.store.updateTask(next.id, { state: 'failed', error: String(e instanceof Error ? e.message : e), finishedAt: Date.now() });
         changed = true;

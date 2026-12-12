@@ -1,7 +1,7 @@
 /**
- * One agent in the visualizer: a top view of its platform (the map cell, the lane and the station yard of
- * doc/platform.md) with the bot's position and trail, the map item as the agent sees it, and the three metrics of the
- * build: trip, blocks walked, rows final.
+ * One agent in the visualizer: a schematic of its platform (the map cell, the lane and the station yard of
+ * doc/platform.md, drawn relative to the cell: the website never knows where it is), the map item as the agent sees it,
+ * and the three metrics of the build: trip, blocks walked, rows final.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -10,10 +10,9 @@ import type { LiveAgent, Me } from '../../shared/website-api.ts';
 import { api, errorText } from '../api.ts';
 import { useBlueprints, paintMap, RGBA } from './blueprints.ts';
 import { phaseOf, TERMINAL } from './phases.ts';
-import { CellModal } from './CellModal.tsx';
 import { Icon, timeAgo, toast } from './ui.tsx';
 
-/** World view: blocks x in [cx-66, cx+66), z in [cz-66, cz+194): the cell, the north strip, the lane to row 255. */
+/** Platform view, relative to the cell's center: x in [-66, 66), z in [-66, 194): the cell, the north strip, the lane to row 255. */
 const VIEW_W = 132;
 const VIEW_H = 260;
 const PAD = 2;
@@ -35,7 +34,6 @@ export function AgentCard({ agent: a, map, me }: Props) {
   const blueprints = useBlueprints(a.queueTask?.projectId ?? null);
   const blueprint = a.queueTask && blueprints ? (blueprints[a.queueTask.idx] ?? null) : null;
   const [phase, desc] = phaseOf(task?.state);
-  const [editCell, setEditCell] = useState(false);
 
   const act = (f: () => Promise<unknown>, done?: string) => async () => {
     try {
@@ -59,7 +57,7 @@ export function AgentCard({ agent: a, map, me }: Props) {
           <div className="name">{a.name}</div>
           <div className="tiny faint">
             {p?.username ?? 'no player'}
-            {a.cell ? ` · cell (${a.cell.a}, ${a.cell.b}) G=${a.cell.groundY}` : ' · no home platform'}
+            {a.status && !a.status.platform ? ' · no platform configured' : ''}
           </div>
         </div>
         <span className={`badge ${link} ${a.link === 'connecting' ? 'pulse' : ''}`}>{linkText}</span>
@@ -68,7 +66,7 @@ export function AgentCard({ agent: a, map, me }: Props) {
       <div className="agent-body">
         <div>
           <div className="canvas-label">Platform</div>
-          <WorldView agent={a} colors={map?.colors ?? null} blueprint={blueprint} isAdmin={admin} />
+          <WorldView agent={a} colors={map?.colors ?? null} blueprint={blueprint} />
         </div>
         <div className="agent-side">
           <div className="canvas-label" title={a.queueTask ? `${a.queueTask.projectName}, map ${a.queueTask.col + 1},${a.queueTask.row + 1}` : undefined}>
@@ -95,7 +93,6 @@ export function AgentCard({ agent: a, map, me }: Props) {
           {p && <span>Food <b>{p.food ?? '?'}</b></span>}
           {a.status?.inventory && <span>Totem <b>{a.status.inventory.totem ? 'yes' : 'no'}</b></span>}
           {task && <span>Load <b>{task.load}/{task.loads || '–'}</b></span>}
-          {p && <span className="faint">{Math.floor(p.x)}, {Math.floor(p.y)}, {Math.floor(p.z)}</span>}
           {a.link !== 'online' && <span className="faint">{a.error ?? ''} · seen {timeAgo(a.lastSeen)}</span>}
         </div>
         {admin && (
@@ -115,14 +112,12 @@ export function AgentCard({ agent: a, map, me }: Props) {
               onClick={act(() => api.putSettings(a.id, { dropDespawnSeconds: 180, ...a.settings, enabled: !a.settings?.enabled }))}>
               <Icon name="power" size={16} />
             </button>
-            <button className="btn sm icon ghost" title="Home platform" aria-label="Home platform" onClick={() => setEditCell(true)}><Icon name="map" size={16} /></button>
             <button className="btn sm icon ghost danger" title="Remove agent" aria-label="Remove agent" onClick={act(async () => {
               if (confirm(`Remove agent ${a.name}? Its running queue task goes back to the queue.`)) await api.removeAgent(a.id);
             }, 'Agent removed')}><Icon name="trash" size={16} /></button>
           </div>
         )}
       </div>
-      {editCell && <CellModal agent={a} onClose={() => setEditCell(false)} />}
     </div>
   );
 }
@@ -172,7 +167,7 @@ function cellImage(colors: Uint8Array | null, blueprint: Uint8Array | null, junk
   return img;
 }
 
-function WorldView({ agent: a, colors, blueprint, isAdmin }: { agent: LiveAgent; colors: Uint8Array | null; blueprint: Uint8Array | null; isAdmin: boolean }) {
+function WorldView({ agent: a, colors, blueprint }: { agent: LiveAgent; colors: Uint8Array | null; blueprint: Uint8Array | null }) {
   const W = (VIEW_W + PAD * 2) * S;
   const H = (VIEW_H + PAD * 2) * S;
   const { ref, dpr } = useCanvas(W, H);
@@ -200,91 +195,71 @@ function WorldView({ agent: a, colors, blueprint, isAdmin }: { agent: LiveAgent;
     g.clearRect(0, 0, W, H);
     g.fillStyle = col.bg;
     g.fillRect(0, 0, W, H);
-    const cell = a.cell;
-    if (!cell) {
+    if (a.status && !a.status.platform) {
       g.fillStyle = col.text;
       g.font = '12px system-ui, sans-serif';
       g.textAlign = 'center';
-      g.fillText('No home platform set', W / 2, H / 2 - 8);
-      g.fillText(isAdmin ? 'Set one with the map button' : 'An admin sets it', W / 2, H / 2 + 10);
+      g.fillText('No platform configured', W / 2, H / 2 - 8);
+      g.fillText('Set platform in the agent\'s config.json', W / 2, H / 2 + 10);
       return;
     }
-    const cx = 128 * cell.a;
-    const cz = 128 * cell.b;
-    // screen position of block (x, z)
-    const X = (x: number) => (x - (cx - 66) + PAD) * S;
-    const Z = (z: number) => (z - (cz - 66) + PAD) * S;
+    // screen position of a block relative to the cell's center (x east, z south)
+    const X = (x: number) => (x + 66 + PAD) * S;
+    const Z = (z: number) => (z + 66 + PAD) * S;
     // ground: cell rows 0..127 and the north strip (row -1); lane column, rows 100..255
     g.fillStyle = col.strip;
-    g.fillRect(X(cx - 64), Z(cz - 65), 128 * S, S);
+    g.fillRect(X(-64), Z(-65), 128 * S, S);
     g.fillStyle = col.ground;
-    g.fillRect(X(cx - 64), Z(cz - 64), 128 * S, 128 * S);
+    g.fillRect(X(-64), Z(-64), 128 * S, 128 * S);
     g.fillStyle = col.yard;
-    g.fillRect(X(cx - 8), Z(cz + 66), 15 * S, 31 * S);
+    g.fillRect(X(-8), Z(66), 15 * S, 31 * S);
     g.fillStyle = col.lane;
-    g.fillRect(X(cx), Z(cz + 36), S, 156 * S);
+    g.fillRect(X(0), Z(36), S, 156 * S);
     // the map as it stands
     const img = cellImage(colors, blueprint, col.junk);
     if (img) {
       const off = new OffscreenCanvas(128, 128);
       off.getContext('2d')!.putImageData(img, 0, 0);
       g.imageSmoothingEnabled = false;
-      g.drawImage(off, X(cx - 64), Z(cz - 64), 128 * S, 128 * S);
+      g.drawImage(off, X(-64), Z(-64), 128 * S, 128 * S);
     }
     g.strokeStyle = col.edge;
     g.lineWidth = 1;
-    g.strokeRect(X(cx - 64) - 0.5, Z(cz - 64) - 0.5, 128 * S + 1, 128 * S + 1);
+    g.strokeRect(X(-64) - 0.5, Z(-64) - 0.5, 128 * S + 1, 128 * S + 1);
     // stations (doc/platform.md §2)
     g.fillStyle = col.station;
-    for (const dz of [66, 68, 70, 72]) g.fillRect(X(cx - 2), Z(cz + dz), S, S);
-    g.fillRect(X(cx - 3), Z(cz + 76), S, S);
+    for (const dz of [66, 68, 70, 72]) g.fillRect(X(-2), Z(dz), S, S);
+    g.fillRect(X(-3), Z(76), S, S);
     g.fillStyle = col.chest;
     for (let i = 0; i < 20; i++) {
-      g.fillRect(X(cx + 2), Z(cz + 66 + 2 * i), S, S);
-      g.fillRect(X(cx + 5), Z(cz + 66 + 2 * i), S, S);
+      g.fillRect(X(2), Z(66 + 2 * i), S, S);
+      g.fillRect(X(5), Z(66 + 2 * i), S, S);
     }
     g.fillStyle = col.text;
     g.font = '10px system-ui, sans-serif';
     g.textAlign = 'left';
-    g.fillText('map', X(cx - 64) + 2, Z(cz + 64) + 11);
-    g.fillText('yard', X(cx + 8), Z(cz + 74));
-    g.fillText('lane', X(cx + 3), Z(cz + 186));
-    // the bot
-    const p = a.status?.player;
-    if (a.trail.length > 1) {
-      g.strokeStyle = accent;
-      g.globalAlpha = 0.35;
+    g.fillText('map', X(-64) + 2, Z(64) + 11);
+    g.fillText('yard', X(8), Z(74));
+    g.fillText('lane', X(3), Z(186));
+    // while holding, the bot stands on the lane at its standing row (a map-relative row, not a position)
+    const task = a.status?.task;
+    if (task?.state === 'BUILD.HOLD' && task.holdRow >= 0) {
+      const bx = X(0) + S / 2;
+      const bz = Z(-64 + task.holdRow) + S / 2;
+      g.strokeStyle = '#378add';
       g.lineWidth = 1.5;
       g.beginPath();
-      a.trail.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z))));
+      g.arc(bx, bz, 127 * S, 0, Math.PI * 2);
       g.stroke();
-      g.globalAlpha = 1;
-    }
-    if (p) {
-      const inView = p.x >= cx - 66 && p.x < cx + 66 && p.z >= cz - 66 && p.z < cz + 194;
-      const bx = Math.max(X(cx - 66) + 6, Math.min(X(cx + 66) - 6, X(p.x)));
-      const bz = Math.max(Z(cz - 66) + 6, Math.min(Z(cz + 194) - 6, Z(p.z)));
-      if (a.status?.task?.state === 'BUILD.HOLD' && inView) {
-        g.strokeStyle = '#378add';
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.arc(bx, bz, 127 * S, 0, Math.PI * 2);
-        g.stroke();
-      }
       g.fillStyle = accent;
       g.strokeStyle = dark ? '#000' : '#fff';
       g.lineWidth = 2;
       g.beginPath();
-      g.arc(bx, bz, inView ? 4.5 : 3.5, 0, Math.PI * 2);
+      g.arc(bx, bz, 4.5, 0, Math.PI * 2);
       g.fill();
       g.stroke();
-      if (!inView) {
-        g.fillStyle = col.text;
-        g.textAlign = bx > W / 2 ? 'right' : 'left';
-        g.fillText(`away: ${Math.floor(p.x)}, ${Math.floor(p.z)}`, bx + (bx > W / 2 ? -8 : 8), bz + 4);
-      }
     }
-  }, [a, colors, blueprint, theme, accent, W, H, dpr, ref, isAdmin]);
+  }, [a, colors, blueprint, theme, accent, W, H, dpr, ref]);
 
   return <canvas ref={ref} className="world-canvas" style={{ width: W, height: H }} />;
 }

@@ -1,12 +1,16 @@
 /**
- * Agent API wire types, protocol version 1.
+ * Agent API wire types, protocol version 2. No type here carries a world coordinate: the platform lives only in
+ * the agent's own config.
  *
  * Mirrors protocol/agent-api.md at the repo root, which is the source of truth.
  * The Java side lives in plugin/src/main/java/plugin/kelvinlby/mapartist/api/AgentApiServer.java.
  * Change all three together.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
+
+/** URL prefix of the agent API routes. */
+export const API_PREFIX = `/v${PROTOCOL_VERSION}`;
 
 /** GET /v1/info */
 export interface AgentInfo {
@@ -33,9 +37,6 @@ export interface AgentConnection {
 export interface AgentPlayer {
   username: string | null;
   dimension: string | null;
-  x: number;
-  y: number;
-  z: number;
   health: number | null;
   food: number | null;
 }
@@ -45,6 +46,8 @@ export interface AgentStatus {
   agentId: string;
   moduleEnabled: boolean;
   connection: AgentConnection;
+  /** The agent has a platform configured, so it can take tasks. */
+  platform: boolean;
   /** null while not connected to a server. */
   player: AgentPlayer | null;
   /** The current task, or null when there is none (or the agent cannot run tasks yet). */
@@ -54,13 +57,6 @@ export interface AgentStatus {
 }
 
 // ---- tasks ----
-
-/** A block position. */
-export interface BlockPos {
-  x: number;
-  y: number;
-  z: number;
-}
 
 export type Recycle = 'SCARCE' | 'ALL' | 'NONE';
 export type OnDefect = 'CONTINUE' | 'FAIL';
@@ -83,8 +79,6 @@ export interface BuildSettings {
   cleanup: Cleanup;
   /** One extra tool item id for hotbar 3 (pickaxe, shovel and axe are always carried); later entries are ignored. */
   tools: string[];
-  /** Airplace every block: no supports, nothing dug, the platform floor (any block) untouched. */
-  airplace: boolean;
   /** Blocks broken in one tick when the tool breaks them instantly; 1 = one at a time, at most 8. */
   instantBreaks: number;
   spareTool: boolean;
@@ -107,7 +101,6 @@ export const BUILD_SETTINGS_DEFAULTS: BuildSettings = {
   onStranger: 'IGNORE',
   cleanup: 'LEAVE',
   tools: [],
-  airplace: false,
   instantBreaks: 3,
   spareTool: false,
   shulkers: 0,
@@ -120,28 +113,16 @@ export const BUILD_SETTINGS_DEFAULTS: BuildSettings = {
 /** Size of a decoded blueprint: one byte per map pixel, 128 x 128. */
 export const BLUEPRINT_BYTES = 128 * 128;
 
-/** PUT /v1/task body: one map-art task (doc/build-state-machine.md §1). */
+/**
+ * PUT /v2/task body: one map-art task (doc/build-state-machine.md §1). The agent builds it on its own configured
+ * platform; the site (cell, chests, stations, filler, airplace) never crosses the wire.
+ */
 export interface BuildTask {
   taskId: string;
   /** Base64 of 16384 bytes, colorId * 4 + shade (0 LOW, 1 NORMAL, 2 HIGH), indexed x + 128 * y. */
   blueprint: string;
-  /** Map color id (as a JSON object key) -> block item id that gives it. */
   /** Map color id -> block item id, or "color:<id>" for any block of that map color. */
   palette: Record<string, string>;
-  /** Map cell (a, b) and the ground block's Y. */
-  platform: { a: number; b: number; groundY: number };
-  /** Item id -> the chest holding it. */
-  /** Item id or "color:<id>" token -> the one chest holding it. */
-  restockChests: Record<string, BlockPos>;
-  /** Filler item id; default minecraft:cobblestone. */
-  filler?: string;
-  dumpChest: BlockPos;
-  foodChest: BlockPos;
-  productChest: BlockPos;
-  cartographyTable: BlockPos;
-  /** Null or absent when no tool has mending. */
-  xpBath?: BlockPos | null;
-  spawnPoint: BlockPos;
   settings?: Partial<BuildSettings>;
 }
 
@@ -159,6 +140,8 @@ export interface TaskStatus {
   defects: number;
   mapId: number | null;
   paused: { reason: string; item: string | null } | null;
+  /** Horizontal distance the bot moved during the task, in blocks. */
+  metersWalked: number;
 }
 
 export interface InventoryTool {

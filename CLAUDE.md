@@ -28,9 +28,10 @@ doc/        research notes on Minecraft map mechanics (MC 26.3) and designs (bui
 ## Agent API (summary; details in protocol/agent-api.md)
 
 - The website connects to each agent over HTTP with `Authorization: Bearer <token>`. Agents on other machines bind to a reachable address behind a firewall, VPN or SSH tunnel.
-- Protocol version 1, routes under `/v1/`: `GET info`, `GET status`, `GET/PUT settings`, `GET events` (Server-Sent Events: `settings` on change, `status` every second).
-- `protocol` in `/v1/info` is the major version; an incompatible change bumps it and the URL prefix. Adding fields or routes is compatible. The website refuses agents with another version.
-- Task routes: `PUT /v1/task` (a `BuildTask`; `409` while one runs, `503` until the build machine is loaded), `DELETE /v1/task` (cancel), `POST /v1/task/release-control`, `GET /v1/task/map` (the held map's colors, for live previews; `404` while none); `status.task`, `status.inventory` and `event: task` report progress. The website reaches them through `AgentHub.putTask/cancelTask/releaseControl/getTaskMap` and `/api/agents/:id/task`.
+- Protocol version 2, routes under `/v2/`: `GET info`, `GET status`, `GET/PUT settings`, `GET events` (Server-Sent Events: `settings` on change, `status` every second). The agent also answers `GET /v1/info`, so an old website sees it as incompatible.
+- `protocol` in `/v2/info` is the major version; an incompatible change bumps it and the URL prefix. Adding fields or routes is compatible. The website refuses agents with another version.
+- **No world coordinate crosses the API, and the website never stores or shows one.** Each agent's platform (cell, floor Y, airplace, xp bath, filler) lives only in its config file; the agent derives every station from it (`build/Yard`). Status reports `platform: true/false` and `task.metersWalked`, never positions; task events go through `build/Redact`, which scrubs positions out of failure texts (the local log keeps them).
+- Task routes: `PUT /v2/task` (a `BuildTask`: blueprint, palette, settings; `409` while one runs, `503` until the build machine is loaded or while no platform is configured), `DELETE /v2/task` (cancel), `POST /v2/task/release-control`, `GET /v2/task/map` (the held map's colors, for live previews; `404` while none); `status.task`, `status.inventory` and `event: task` report progress. The website reaches them through `AgentHub.putTask/cancelTask/releaseControl/getTaskMap` and `/api/agents/:id/task`.
 
 ## Plugin (plugin/)
 
@@ -49,7 +50,8 @@ src/main/java/plugin/kelvinlby/mapartist/
   navigate/geom/           MC-style BlockPos / Vec3 / AABB / Direction / Mth used by the walker
   interact/                reusable block utils: BlockBreaker, BlockPlacer, Tools (break speed), Hotbar, Rotations
   build/                   the build module (doc/build-state-machine.md): BuildTask input, TaskRecord (task.json),
-                           Cell coordinates, Activity, TaskRunner; plan/ (BuildPlanner, pure, JUnit-tested), control/
+                           Cell coordinates, Yard (stations from the configured platform), Redact (no positions
+                           in events), Activity, TaskRunner; plan/ (BuildPlanner, pure, JUnit-tested), control/
                            (ControlLock, ModuleGuard), io/ (Containers, Inventory, MapView, WorldView, TickClock,
                            TaskStore), edit/ (ColumnEditor, Collector, Audit), service/ (needs, §6), machine/ (BuildMachine)
 ```
@@ -79,7 +81,8 @@ src/main/java/plugin/kelvinlby/mapartist/
 ### Config
 
 - File: `plugins/map-artist/config.json`, relative to ZenithProxy's working directory (`MapArtistPlugin.CONFIG_FILE`). We do not use `PluginAPI.registerConfig`.
-- Two parts: local fields (`agentId`, `api.host`, `api.port`, `api.token`) are only edited in the file and never exposed over the API; `settings` is what the website reads and replaces through `/v1/settings`.
+- Two parts: local fields (`agentId`, `api.host`, `api.port`, `api.token`, `platform`) are only edited in the file and never exposed over the API; `settings` is what the website reads and replaces through `/v2/settings`.
+- `platform` (`configured`, `a`, `b`, `groundY`, `airplace`, `xpBath`, `filler`): the agent's one fixed map-art platform (`doc/platform.md`). Edit it with ZenithProxy stopped (the config is saved at shutdown); `plugin/maplab/maplab.sh platform` does this for the lab.
 - `agentId` and `api.token` are generated on first load if empty.
 - Writes go to a temp file in the same directory, get fsynced, then `ATOMIC_MOVE` over the real file. Reads read the whole file at once.
 - Read the config through `MapArtistPlugin.CONFIG.get()`. Change it through `CONFIG.update(c -> ...)` or `CONFIG.replaceSettings(json)`. Both save immediately.
@@ -90,7 +93,7 @@ src/main/java/plugin/kelvinlby/mapartist/
 ### Agent API server
 
 - Default bind: `127.0.0.1:8686` (`config.api`). Changing host or port needs a ZenithProxy restart.
-- Requests run on virtual threads; each `/v1/events` stream holds one virtual thread.
+- Requests run on virtual threads; each `/v2/events` stream holds one virtual thread.
 - New routes go in `AgentApiServer` through `handle(...)`, which does auth, method check and closing. After a settings change, call `module.syncEnabledFromConfig()` or the module's own apply logic.
 - Gson comes from ZenithProxy's classpath. Do not shade it.
 
@@ -109,8 +112,8 @@ src/server/        Node server (Hono), run with tsx
   store.ts         SQLite via node:sqlite; schema changes are appended to MIGRATIONS, never edited
   api.ts           /api routes for the UI (role checks per route); http.ts security headers, CSRF (Origin), JSON
   auth/            sessions (hashed tokens, cookie), scrypt passwords, passkeys (@simplewebauthn/server), throttling
-  queue/           dispatcher.ts (projects/tasks queue, FIFO + admin order, leases), platform.ts (BuildTask from a home cell)
-  live.ts          per-agent walked distance, trail and map colors for the visualizer (SSE /api/live)
+  queue/           dispatcher.ts (projects/tasks queue, FIFO + admin order, leases), agent-task.ts (BuildTask for a map, no coordinates)
+  live.ts          per-agent walked distance (reported by the agent) and map colors for the visualizer (SSE /api/live)
   agents/          agent-client.ts (one agent's link: info check, SSE follow, reconnect with backoff, 10 s silence watchdog), agent-hub.ts (all agents), sse.ts
 src/web/           browser UI (React, bundled by Vite into dist/web): pages/, components/AgentCard (visualizer), convert/ (image to map art, Web Worker)
 scripts/mock-agent.ts   fake agent implementing the protocol, for development without Minecraft
@@ -124,8 +127,8 @@ scripts/user.ts         user management from the shell (first admin: `npm run us
 
 ## Scheduling (website)
 
-Implemented now: a FIFO queue of projects (admins reorder), one task per map, handed to each idle agent that has a home
-platform (cell `a, b`, floor Y), with leases (requeue after 2 minutes unreachable or when the agent loses the task).
+Implemented now: a FIFO queue of projects (admins reorder), one task per map, handed to each idle agent that reports a
+platform (configured in the agent; the website never knows where), with leases (requeue after 2 minutes unreachable or when the agent loses the task).
 Not yet: cost estimates, longest-processing-time balancing, supply tasks. The plan below still holds.
 
 
@@ -133,8 +136,9 @@ Goal: share a map-art build across all online agents in parallel and finish the 
 
 - A project is an image converted into a block plan (colors from `doc/map-colors.md`), cut into **tasks** that never overlap in space: one 128x128 map area per task by default, split further into strips for large or busy builds. Each task lists the blocks it needs.
 - Each task gets a **cost estimate** before it is assigned. Tasks differ hugely in cost: a plain-color padding map needs a few trips, a dithered image map many trips and depot loads. The estimate comes from the same model the plugin plans with (trips, depot loads, blocks to place and mine, walking), and is corrected from the agents' reported progress rates.
+- The website knows no positions. Travel distance and spacing between agents are not its inputs: each agent builds only on its own fixed platform, and the operator places platforms apart (`doc/platform.md` §4).
 - **Balance the load.** Hand out heavy tasks first, to the agents that will be free earliest (longest-processing-time first), and fill the gaps with light tasks. Never let one agent end up with all the heavy maps while others finish the easy ones and sit idle.
-- Assignment is re-evaluated whenever an agent becomes idle, joins, leaves or a task finishes. Score each (agent, task) pair by its effect on the predicted finish time of the queue: the task's cost, travel distance from the agent's position, materials already in its inventory, and dependencies. Two agents are never given tasks within interaction range of each other. A running map build also reserves the strip just north of its map and a walking lane through the map to its south (`doc/build-state-machine.md` §10), so the maps directly north and south of it are not built at the same time.
+- Assignment is re-evaluated whenever an agent becomes idle, joins, leaves or a task finishes. Score each (agent, task) pair by its effect on the predicted finish time of the queue: the task's cost, materials already in its inventory, and dependencies. Every map is built on the agent's own platform, so spacing (interaction range, the north strip and lane of `doc/build-state-machine.md` §10) is settled once, when platforms are configured, not by the scheduler.
 - Tasks are **leases**: an agent holds a task while it keeps reporting progress. If an agent disconnects, dies or goes silent past the lease timeout, the task returns to the queue and resumes from the last verified progress; the next agent re-checks placed blocks rather than trusting the old report.
 - Material supply is its own kind of task (fetch from a storage location), scheduled like build tasks so builders do not idle waiting for blocks.
 - Projects, tasks, assignments and progress are stored in the website's SQLite database, so a website restart resumes work. Agents keep running their current task while the website is away.

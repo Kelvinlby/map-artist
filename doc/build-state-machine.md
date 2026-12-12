@@ -30,6 +30,10 @@ Contents:
 
 ## 1. Task input
 
+The website sends `taskId`, `blueprint`, `palette` and `settings`. Every position (`platform`, the chests and stations,
+`filler`, `settings.airplace`) comes from the agent's own configured platform (platform.md, `build/Yard.java`) and never
+crosses the agent API.
+
 | field | meaning | validated at `VALIDATE` |
 |---|---|---|
 | `taskId` | id from the website | |
@@ -316,7 +320,7 @@ Safe points:
   * **Mixin 2** on `ServerSession.transferToControllingPlayer` cancels it while locked and sends the spectator a chat line ("MapArtist task <id> is running; control is locked").
   * While locked, `server.spectator.allowSpectator` is forced to `true` (saved and restored by ModuleGuard). Otherwise the fallback would disconnect the player instead of making them a spectator.
   * At lock time, a controller who is already connected is moved with `transferToSpectator()`.
-* **Releasing:** the lock is released only by `RESTORE`, by `DELETE /v1/task`, or by a website "release control" action. There is no in-game way to release it (rule 3: no ZenithProxy commands).
+* **Releasing:** the lock is released only by `RESTORE`, by `DELETE /v2/task`, or by a website "release control" action. There is no in-game way to release it (rule 3: no ZenithProxy commands).
 * Spectator connects and disconnects (`SpectatorConnectedEvent`, `SpectatorDisconnectedEvent`) are only reported.
 
 ### 6.2 Event table
@@ -354,7 +358,7 @@ Safe points:
 | **Queue** (2b2t) | `QueueStartEvent` … `QueueCompleteEvent` | — | stay `PAUSED`, report the queue position |
 | **Server restarting soon** | `ServerRestartingEvent` | `DUE_NOW` | abort the hold and **deselect the map**, then wait in place. The server saves the selected slot, and the bot should not rejoin with the map in hand |
 | **Chunk not loaded at the band** | WorldView has no chunk for a column the bot reached | — | wait for it (up to 10 s), then continue |
-| **Cancel** | `DELETE /v1/task` | `EMERGENCY` | deselect the map, then `RESTORE` with the map kept (deliver it unlocked to `productChest` if `settings.deliverOnCancel`) |
+| **Cancel** | `DELETE /v2/task` | `EMERGENCY` | deselect the map, then `RESTORE` with the map kept (deliver it unlocked to `productChest` if `settings.deliverOnCancel`) |
 | **Plugin or ZenithProxy restart** | startup finds `task.json` | — | `RESUME` (§7) |
 
 ### 6.3 Eating policy

@@ -5,6 +5,10 @@ The physical site one build task needs: the map cell, the lane, and the station 
 path (layout A in §8, the fastest layout simulated). `plugin/maplab/` builds exactly this on the local lab server.
 
 All positions are relative to the cell: `cx = 128a`, `cz = 128b`, ground block at `Y = G` (superflat: `G = -61`).
+
+Each agent has one platform, fixed for good, set in its own config file (`platform`: `a`, `b`, `groundY` = `G`,
+`airplace`, `xpBath`, `filler`; protocol/agent-api.md). The agent derives every station below from it
+(`plugin/.../build/Yard.java`); no position ever leaves the agent, so the website cannot see where a platform is.
 Map row `r` is block `z = cz - 64 + r`; the map's south edge is row 127 (`z = cz + 63`).
 
 ## 1. Areas
@@ -93,7 +97,9 @@ With `B = (bx, G+1, bz) = (cx-3, G+1, cz+76)` the feet block, and `x = bx-3`:
 fly to it; mending repairs the held mending tool (§6.4). 9 stacks = 576 bottles ≈ 4 000 XP ≈ 8 000 durability; about
 14 durability per second.
 
-## 4. Rules the scheduler must keep
+## 4. Rules for placing platforms
+
+The website cannot see platforms, so these rules are kept by whoever configures the agents.
 
 * A running build reserves its cell, the north strip and its lane (§10). So the cells directly north and south cannot
   be built at the same time, but cells east and west can.
@@ -106,4 +112,5 @@ fly to it; mending repairs the held mending tool (§6.4). 9 stacks = 576 bottles
 ## 5. Lab instance
 
 `plugin/maplab/maplab.sh platform` builds this platform for cell `(0, 0)` on the lab's superflat world (`G = -61`), with
-the stations stocked for the lab blueprint, and `maplab.sh task` sends a matching task. See `plugin/maplab/README.md`.
+the stations stocked for the lab blueprint, writes it into the lab agent's config, and `maplab.sh task` sends a matching
+task. See `plugin/maplab/README.md`.

@@ -19,9 +19,9 @@ export function AgentsPage({ me, live }: { me: Me; live: LiveState }) {
       <div className="page-head">
         <div>
           <h1>Agents</h1>
-          <p>Every bot builds its own map at the same time. Positions and maps update live.</p>
+          <p>Every bot builds its own map on its own platform at the same time. Maps update live.</p>
           <div className="legend" style={{ marginTop: 6 }}>
-            <span><i style={{ background: 'var(--accent)' }} />bot and trail</span>
+            <span><i style={{ background: 'var(--accent)' }} />bot while holding</span>
             <span><i style={{ border: '1.5px solid #378add', borderRadius: '50%' }} />map update disc (while holding)</span>
             <span><i style={{ background: '#8a8a84' }} />junk pixels, rewritten later</span>
             <span><i style={{ background: '#ba7517' }} />restock chests</span>
@@ -57,17 +57,12 @@ function AddAgentModal({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('http://127.0.0.1:8686');
   const [token, setToken] = useState('');
-  const [withCell, setWithCell] = useState(true);
-  const [a, setA] = useState('0');
-  const [b, setB] = useState('0');
-  const [g, setG] = useState('-61');
-  const [xp, setXp] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await api.addAgent({ name, url, token, cell: withCell ? { a: Number(a), b: Number(b), groundY: Number(g), xpBath: xp } : null });
+      await api.addAgent({ name, url, token });
       toast(`Agent ${name} added`);
       onClose();
     } catch (err) {
@@ -85,17 +80,7 @@ function AddAgentModal({ onClose }: { onClose: () => void }) {
           <input className="input" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} required />
           <span className="hint">api.token from the agent's plugins/map-artist/config.json. Stored on the server only.</span>
         </label>
-        <label className="check"><input type="checkbox" checked={withCell} onChange={(e) => setWithCell(e.target.checked)} /> Home platform (needed to receive queue tasks)</label>
-        {withCell && (
-          <>
-            <div className="form-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-              <label className="field">Cell a<input className="input" type="number" value={a} onChange={(e) => setA(e.target.value)} /></label>
-              <label className="field">Cell b<input className="input" type="number" value={b} onChange={(e) => setB(e.target.value)} /></label>
-              <label className="field">Floor Y<input className="input" type="number" value={g} onChange={(e) => setG(e.target.value)} /></label>
-            </div>
-            <label className="check"><input type="checkbox" checked={xp} onChange={(e) => setXp(e.target.checked)} /> Has an xp bath</label>
-          </>
-        )}
+        <div className="hint">The agent's platform (cell, floor, xp bath) is set in its own config.json, under platform; it never reaches this website. An agent takes queue tasks once its platform is configured.</div>
         {error && <div className="alert error">{error}</div>}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>

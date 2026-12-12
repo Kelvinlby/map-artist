@@ -1,9 +1,9 @@
 /**
- * Light validation of a BuildTask before it is sent to an agent (PUT /v1/task). It checks shapes and types only;
+ * Light validation of a BuildTask before it is sent to an agent (PUT /v2/task). It checks shapes and types only;
  * the agent's VALIDATE state does the real checks (doc/build-state-machine.md §1). Unknown fields pass through.
  */
 
-import { BLUEPRINT_BYTES, type BlockPos, type BuildTask } from '../../shared/agent-protocol.ts';
+import { BLUEPRINT_BYTES, type BuildTask } from '../../shared/agent-protocol.ts';
 
 const ENUMS: Record<string, readonly string[]> = {
   recycle: ['SCARCE', 'ALL', 'NONE'],
@@ -14,8 +14,7 @@ const ENUMS: Record<string, readonly string[]> = {
   cleanup: ['LEAVE', 'RECOVER'],
 };
 const INTS = ['holdTicks', 'toolReserve', 'foodReserve', 'healthLow', 'shulkers'];
-const BOOLS = ['airplace', 'spareTool', 'sprintJump', 'restoreInventory', 'deliverOnCancel'];
-const STATIONS = ['dumpChest', 'foodChest', 'productChest', 'cartographyTable', 'spawnPoint'] as const;
+const BOOLS = ['spareTool', 'sprintJump', 'restoreInventory', 'deliverOnCancel'];
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /** Returns the task, or a message saying what is wrong with it. */
@@ -34,19 +33,6 @@ export function validateBuildTask(body: unknown): BuildTask | string {
     if (!/^\d+$/.test(color) || Number(color) < 1 || Number(color) > 63) return `palette: bad color id "${color}"`;
     if (typeof item !== 'string' || !item) return `palette.${color} must be an item id`;
   }
-
-  if (!isObject(t.platform) || !isInt(t.platform.a) || !isInt(t.platform.b) || !isInt(t.platform.groundY)) {
-    return 'platform must be {a, b, groundY} integers';
-  }
-  if (!isObject(t.restockChests)) return 'restockChests must be an object';
-  for (const [item, pos] of Object.entries(t.restockChests)) {
-    if (!isBlockPos(pos)) return `restockChests.${item} must be {x, y, z} integers`;
-  }
-  if (t.filler !== undefined && (typeof t.filler !== 'string' || !t.filler)) return 'filler must be an item id';
-  for (const key of STATIONS) {
-    if (!isBlockPos(t[key])) return `${key} must be {x, y, z} integers`;
-  }
-  if (t.xpBath !== undefined && t.xpBath !== null && !isBlockPos(t.xpBath)) return 'xpBath must be {x, y, z} or null';
 
   if (t.settings !== undefined) {
     if (!isObject(t.settings)) return 'settings must be an object';
@@ -79,6 +65,3 @@ function isInt(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v);
 }
 
-function isBlockPos(v: unknown): v is BlockPos {
-  return isObject(v) && isInt(v.x) && isInt(v.y) && isInt(v.z);
-}

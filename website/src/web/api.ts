@@ -3,7 +3,6 @@
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import type { AgentSettings } from '../shared/agent-protocol.ts';
 import type {
-  AgentCellView,
   AgentView,
   ApiError,
   AuditEntry,
@@ -68,7 +67,6 @@ export const api = {
   agents: () => call<AgentView[]>('GET', '/agents'),
   addAgent: (agent: NewAgent) => call<AgentView>('POST', '/agents', agent),
   removeAgent: (id: number) => call<void>('DELETE', `/agents/${id}`),
-  setCell: (id: number, cell: AgentCellView | null) => call<AgentView>('PUT', `/agents/${id}/cell`, cell),
   putSettings: (id: number, settings: AgentSettings) => call<AgentSettings>('PUT', `/agents/${id}/settings`, settings),
   cancelTask: (id: number) => call<void>('DELETE', `/agents/${id}/task`),
   releaseControl: (id: number) => call<void>('POST', `/agents/${id}/task/release-control`),

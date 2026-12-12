@@ -1,6 +1,7 @@
 /**
- * Live data for the visualizer: per agent the distance walked and the trail during the current task, and the colors
- * of the map it holds (GET /v1/task/map, polled while a task has a map). Listeners get the agents every second and a
+ * Live data for the visualizer: per agent its status, the distance walked during the current task (reported by the
+ * agent; the website never sees a position), and the colors of the map it holds (GET /v2/task/map, polled while a task
+ * has a map). Listeners get the agents every second and a
  * map whenever its colors change.
  */
 
@@ -12,15 +13,9 @@ import type { Store } from './store.ts';
 
 const TICK_MS = 1_000;
 const MAP_POLL_MS = 2_000;
-const TRAIL_POINTS = 600;
-/** A jump longer than this between two status samples is a teleport or respawn, not walking. */
-const MAX_STEP = 30;
 
 interface Track {
   taskId: string | null;
-  walked: number;
-  last: [number, number] | null;
-  trail: [number, number][];
   mapVersion: number;
   mapId: number | null;
   colors: string | null;
@@ -71,7 +66,7 @@ export class LiveTracker {
   private track(id: number): Track {
     let t = this.tracks.get(id);
     if (!t) {
-      t = { taskId: null, walked: 0, last: null, trail: [], mapVersion: 0, mapId: null, colors: null, rowsFinal: null, lastMapPoll: 0, polling: false };
+      t = { taskId: null, mapVersion: 0, mapId: null, colors: null, rowsFinal: null, lastMapPoll: 0, polling: false };
       this.tracks.set(id, t);
     }
     return t;
@@ -89,24 +84,7 @@ export class LiveTracker {
       const taskId = task?.id ?? null;
       if (taskId !== t.taskId) {
         t.taskId = taskId;
-        t.walked = 0;
-        t.trail = [];
-        t.last = null;
         t.rowsFinal = null;
-      }
-      const p = v.status?.player;
-      if (p && v.link === 'online') {
-        const pos: [number, number] = [Math.round(p.x * 10) / 10, Math.round(p.z * 10) / 10];
-        if (t.last) {
-          const d = Math.hypot(pos[0] - t.last[0], pos[1] - t.last[1]);
-          if (d < MAX_STEP) t.walked += d;
-        }
-        const tail = t.trail.at(-1);
-        if (!tail || Math.hypot(pos[0] - tail[0], pos[1] - tail[1]) > 0.3) {
-          t.trail.push(pos);
-          if (t.trail.length > TRAIL_POINTS) t.trail.splice(0, t.trail.length - TRAIL_POINTS);
-        }
-        t.last = pos;
       }
       // the map: poll while the task has one
       if (task?.mapId != null && v.link === 'online') {
@@ -118,9 +96,8 @@ export class LiveTracker {
       const project = queueTask ? this.store.project(queueTask.projectId) : null;
       return {
         ...v,
-        walked: Math.round(t.walked),
+        walked: task?.metersWalked ?? 0,
         rowsFinal: t.rowsFinal ?? Math.floor((task?.pixelsVerified ?? 0) / 128),
-        trail: t.trail,
         mapVersion: t.mapVersion,
         queueTask: queueTask && project
           ? { taskId: queueTask.id, projectId: project.id, projectName: project.name, idx: queueTask.idx, col: queueTask.col, row: queueTask.row }

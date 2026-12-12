@@ -9,21 +9,11 @@ import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { Role, TaskState } from '../shared/website-api.ts';
 
-/** An agent's home platform: the map cell it builds in (doc/platform.md). */
-export interface AgentCell {
-  a: number;
-  b: number;
-  groundY: number;
-  /** The platform has an xp bath (doc/platform.md §3). */
-  xpBath: boolean;
-}
-
 export interface AgentRecord {
   id: number;
   name: string;
   url: string;
   token: string;
-  cell: AgentCell | null;
 }
 
 export interface UserRecord {
@@ -170,6 +160,11 @@ const MIGRATIONS: string[] = [
    );
    CREATE INDEX tasks_state ON tasks(state);
    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  // platforms moved into each agent's own config: the website keeps no coordinates
+  `ALTER TABLE agents DROP COLUMN cell_a;
+   ALTER TABLE agents DROP COLUMN cell_b;
+   ALTER TABLE agents DROP COLUMN ground_y;
+   ALTER TABLE agents DROP COLUMN xp_bath;`,
 ];
 
 type Row = Record<string, SQLInputValue>;
@@ -229,19 +224,8 @@ export class Store {
   }
 
   addAgent(a: Omit<AgentRecord, 'id'>): AgentRecord {
-    const c = a.cell;
-    const r = this.run(
-      'INSERT INTO agents (name, url, token, cell_a, cell_b, ground_y, xp_bath) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      a.name, a.url, a.token, c?.a ?? null, c?.b ?? null, c?.groundY ?? null, c?.xpBath ? 1 : 0,
-    );
+    const r = this.run('INSERT INTO agents (name, url, token) VALUES (?, ?, ?)', a.name, a.url, a.token);
     return { id: Number(r.lastInsertRowid), ...a };
-  }
-
-  setAgentCell(id: number, cell: AgentCell | null): boolean {
-    return this.run(
-      'UPDATE agents SET cell_a = ?, cell_b = ?, ground_y = ?, xp_bath = ? WHERE id = ?',
-      cell?.a ?? null, cell?.b ?? null, cell?.groundY ?? null, cell?.xpBath ? 1 : 0, id,
-    ).changes > 0;
   }
 
   removeAgent(id: number): boolean {
@@ -482,11 +466,7 @@ export class Store {
 }
 
 function toAgent(r: Row): AgentRecord {
-  const has = r.cell_a !== null && r.cell_b !== null && r.ground_y !== null;
-  return {
-    id: Number(r.id), name: String(r.name), url: String(r.url), token: String(r.token),
-    cell: has ? { a: Number(r.cell_a), b: Number(r.cell_b), groundY: Number(r.ground_y), xpBath: Number(r.xp_bath) === 1 } : null,
-  };
+  return { id: Number(r.id), name: String(r.name), url: String(r.url), token: String(r.token) };
 }
 
 function toUser(r: Row): UserRecord {

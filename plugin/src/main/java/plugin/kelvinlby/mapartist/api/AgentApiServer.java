@@ -81,6 +81,8 @@ public final class AgentApiServer {
         executor = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(executor);
         server.createContext(P + "/info", ex -> handle(ex, "GET", this::info));
+        // an older website asks /v1/info first: answer it, so it shows this agent as incompatible instead of unreachable
+        server.createContext("/v1/info", ex -> handle(ex, "GET", this::info));
         server.createContext(P + "/status", ex -> handle(ex, "GET", e -> sendJson(e, 200, status().toString())));
         server.createContext(P + "/settings", this::settings);
         server.createContext(P + "/task/release-control", ex -> handle(ex, "POST", this::releaseControl));

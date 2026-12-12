@@ -6,6 +6,7 @@ import com.zenith.event.server.ServerRestartingEvent;
 import plugin.kelvinlby.mapartist.MapArtistPlugin;
 import plugin.kelvinlby.mapartist.build.BuildSettings;
 import plugin.kelvinlby.mapartist.build.BuildTask;
+import plugin.kelvinlby.mapartist.build.Redact;
 import plugin.kelvinlby.mapartist.build.TaskRecord;
 import plugin.kelvinlby.mapartist.build.TaskRecord.State;
 import plugin.kelvinlby.mapartist.build.TaskRunner;
@@ -302,7 +303,7 @@ public final class BuildMachine implements TaskRunner {
 				logOnce("status", e);
 			}
 		}
-		Paused paused = rec.state == State.PAUSED ? new Paused(rec.pausedReason, rec.pausedItem) : null;
+		Paused paused = rec.state == State.PAUSED ? new Paused(Redact.text(rec.pausedReason), rec.pausedItem) : null;
 		return new TaskStatus(rec.task.taskId, stateName(rec.state), rec.tripIndex, trips, rec.loadIndex,
 			r.loads == null ? 0 : r.loads.size(), rec.holdRow, verified, rec.defects.size(), rec.mapId, paused,
 			Math.round(rec.counters.metersWalked));
@@ -547,8 +548,9 @@ public final class BuildMachine implements TaskRunner {
 	}
 
 	void emit(Run r, String kind, String reason, Object detail) {
-		TaskEvent ev = new TaskEvent(r.record.task.taskId, kind, reason, detail);
+		// the log keeps the whole text; the API gets it without positions
 		LOG.info("MapArtist: event {} {} {}", kind, reason, detail == null ? "" : detail);
+		TaskEvent ev = new TaskEvent(r.record.task.taskId, kind, Redact.text(reason), Redact.detail(detail));
 		for (Consumer<TaskEvent> l : listeners) {
 			try {
 				l.accept(ev);

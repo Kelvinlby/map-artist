@@ -8,7 +8,7 @@ test('accepts a well-formed task', () => {
   assert.equal(validateBuildTask(task), task);
 });
 
-test('settings and filler are optional', () => {
+test('settings are optional', () => {
   const { settings: _s, ...task } = sampleTask();
   assert.equal(typeof validateBuildTask(task), 'object');
 });
@@ -20,9 +20,6 @@ test('rejects bad shapes with a message', () => {
     ['not base64', (t) => { t.blueprint = 'not base64!'; }, /base64/],
     ['bad color', (t) => { t.palette = { red: 'minecraft:red_concrete' }; }, /color id/],
     ['empty palette', (t) => { t.palette = {}; }, /palette/],
-    ['bad platform', (t) => { t.platform = { a: 1.5, b: 0, groundY: 0 }; }, /platform/],
-    ['bad chest', (t) => { t.restockChests = { 'minecraft:map': { x: 1, y: 2 } }; }, /restockChests\.minecraft:map/],
-    ['missing station', (t) => { delete t.cartographyTable; }, /cartographyTable/],
     ['bad enum', (t) => { t.settings = { recycle: 'SOME' }; }, /settings\.recycle/],
     ['negative int', (t) => { t.settings = { holdTicks: -1 }; }, /settings\.holdTicks/],
     ['bad tools', (t) => { t.settings = { tools: [1] }; }, /settings\.tools/],

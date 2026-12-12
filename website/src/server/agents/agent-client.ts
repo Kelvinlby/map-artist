@@ -1,9 +1,10 @@
 /**
- * The website's link to one agent: checks /v1/info, then follows /v1/events and keeps the
+ * The website's link to one agent: checks /v2/info, then follows /v2/events and keeps the
  * latest status and settings, and the recent task events. Reconnects with backoff until stopped. See protocol/agent-api.md.
  */
 
 import {
+  API_PREFIX,
   PROTOCOL_VERSION,
   type AgentInfo,
   type AgentSettings,
@@ -70,7 +71,6 @@ export class AgentClient {
       status: this.status,
       settings: this.settings,
       taskEvents: [...this.taskEvents],
-      cell: this.record.cell ? { ...this.record.cell } : null,
     };
   }
 
@@ -80,51 +80,61 @@ export class AgentClient {
     return () => this.taskListeners.delete(listener);
   }
 
-  /** PUT /v1/task. Throws AgentHttpError 409 when a task is running, 400 on a bad task, 503 when the agent cannot run tasks. */
+  /** PUT /v2/task. Throws AgentHttpError 409 when a task is running, 400 on a bad task, 503 when the agent cannot run tasks. */
   async putTask(task: BuildTask): Promise<TaskStatus | null> {
-    const status = await this.request<TaskStatus | null>('/v1/task', { method: 'PUT', body: JSON.stringify(task) });
+    const status = await this.request<TaskStatus | null>(`${API_PREFIX}/task`, { method: 'PUT', body: JSON.stringify(task) });
     if (this.status) this.status = { ...this.status, task: status ?? null };
     return status ?? null;
   }
 
-  /** DELETE /v1/task: cancel the current task (no-op when there is none). */
+  /** DELETE /v2/task: cancel the current task (no-op when there is none). */
   async cancelTask(): Promise<void> {
-    await this.request<void>('/v1/task', { method: 'DELETE' });
+    await this.request<void>(`${API_PREFIX}/task`, { method: 'DELETE' });
   }
 
-  /** GET /v1/task/map: the held map's colors, or null when the agent has none (404, or an agent without the route). */
+  /** GET /v2/task/map: the held map's colors, or null when the agent has none (404, or an agent without the route). */
   async getTaskMap(): Promise<TaskMap | null> {
     try {
-      return await this.request<TaskMap>('/v1/task/map');
+      return await this.request<TaskMap>(`${API_PREFIX}/task/map`);
     } catch (e) {
       if (e instanceof AgentHttpError && (e.status === 404 || e.status === 503)) return null;
       throw e;
     }
   }
 
-  /** POST /v1/task/release-control: let a player take over; the task pauses until control is locked again. */
+  /** POST /v2/task/release-control: let a player take over; the task pauses until control is locked again. */
   async releaseControl(): Promise<void> {
-    await this.request<void>('/v1/task/release-control', { method: 'POST' });
+    await this.request<void>(`${API_PREFIX}/task/release-control`, { method: 'POST' });
   }
 
   async putSettings(settings: AgentSettings): Promise<AgentSettings> {
-    this.settings = await this.request<AgentSettings>('/v1/settings', {
+    this.settings = await this.request<AgentSettings>(`${API_PREFIX}/settings`, {
       method: 'PUT',
       body: JSON.stringify(settings),
     });
     return this.settings;
   }
 
+  /** GET /v2/info; an agent of an older protocol has no such route, so its /v1/info is read to report it as incompatible. */
+  private async fetchInfo(): Promise<AgentInfo> {
+    try {
+      return await this.request<AgentInfo>(`${API_PREFIX}/info`);
+    } catch (e) {
+      if (!(e instanceof AgentHttpError) || e.status !== 404) throw e;
+      return await this.request<AgentInfo>('/v1/info');
+    }
+  }
+
   private async run(): Promise<void> {
     let backoff = MIN_BACKOFF_MS;
     while (!this.stopper.signal.aborted) {
       try {
-        const info = await this.request<AgentInfo>('/v1/info');
+        const info = await this.fetchInfo();
         this.info = info;
         if (info.protocol !== PROTOCOL_VERSION) {
           this.setLink('incompatible', `Agent speaks protocol ${info.protocol}, website speaks ${PROTOCOL_VERSION}`);
         } else {
-          this.settings = await this.request<AgentSettings>('/v1/settings');
+          this.settings = await this.request<AgentSettings>(`${API_PREFIX}/settings`);
           await this.follow(() => {
             backoff = MIN_BACKOFF_MS;
           });
@@ -142,7 +152,7 @@ export class AgentClient {
     }
   }
 
-  /** Reads /v1/events until it ends, goes silent, or the client stops. */
+  /** Reads /v2/events until it ends, goes silent, or the client stops. */
   private async follow(onOpen: () => void): Promise<void> {
     const conn = new AbortController();
     const signal = AbortSignal.any([this.stopper.signal, conn.signal]);
@@ -151,8 +161,8 @@ export class AgentClient {
       if (Date.now() - lastEvent > SILENCE_TIMEOUT_MS) conn.abort(new Error('Agent went silent'));
     }, 1_000);
     try {
-      const res = await fetch(this.url('/v1/events'), { headers: this.headers(), signal });
-      if (!res.ok || !res.body) throw new AgentHttpError(res.status, `GET /v1/events: HTTP ${res.status}`);
+      const res = await fetch(this.url(`${API_PREFIX}/events`), { headers: this.headers(), signal });
+      if (!res.ok || !res.body) throw new AgentHttpError(res.status, `GET /v2/events: HTTP ${res.status}`);
       this.setLink('online', null);
       onOpen();
       for await (const ev of parseSse(res.body)) {

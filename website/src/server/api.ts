@@ -12,7 +12,6 @@ import { BLUEPRINT_BYTES, type AgentSettings } from '../shared/agent-protocol.ts
 import { COLOR_BY_ID, isBuildablePixel, MAX_COLORS_PER_MAP } from '../shared/map-colors.ts';
 import {
   LIMITS,
-  type AgentCellView,
   type LiveAgent,
   type LiveMap,
   type Me,
@@ -29,7 +28,7 @@ import { Auth, newWebauthnId, SESSION_MAX_MS, UserError, type Authenticated } fr
 import { checkPasswordPolicy, generatePassword, hashPassword } from './auth/password.ts';
 import { clientIp, fail, isObject, readJson, sameOrigin } from './http.ts';
 import type { LiveTracker } from './live.ts';
-import { cellsConflict, colorsUsed } from './queue/platform.ts';
+import { colorsUsed } from './queue/agent-task.ts';
 import type { Dispatcher } from './queue/dispatcher.ts';
 import type { Settings } from './settings.ts';
 import type { Store, UserRecord } from './store.ts';
@@ -254,10 +253,6 @@ export function createApi(deps: ApiDeps): Hono<Env> {
   api.post('/agents', requireAdmin, async (c) => {
     const agent = parseNewAgent(await readJson(c));
     if (typeof agent === 'string') return fail(c, 400, agent);
-    if (agent.cell) {
-      const problem = cellProblem(hub, null, agent.cell);
-      if (problem) return fail(c, 409, problem);
-    }
     try {
       const view = hub.add(agent);
       audit(c, 'agent.added', `${agent.name} ${agent.url}`);
@@ -274,20 +269,6 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     audit(c, 'agent.removed', String(id));
     dispatcher.changed();
     return c.body(null, 204);
-  });
-
-  api.put('/agents/:id/cell', requireAdmin, async (c) => {
-    const id = Number(c.req.param('id'));
-    const body = await readJson(c);
-    const cell = body === null ? null : parseCell(body);
-    if (typeof cell === 'string') return fail(c, 400, cell);
-    if (cell) {
-      const problem = cellProblem(hub, id, cell);
-      if (problem) return fail(c, 409, problem);
-    }
-    if (!hub.setCell(id, cell)) return fail(c, 404, 'No such agent');
-    audit(c, 'agent.cell', `${id}: ${cell ? `${cell.a},${cell.b} G=${cell.groundY}` : 'none'}`);
-    return c.json(hub.get(id));
   });
 
   api.put('/agents/:id/settings', requireAdmin, async (c) => {
@@ -483,28 +464,6 @@ function agentFailure(c: Context, e: unknown) {
   return fail(c, 502, message);
 }
 
-function parseCell(body: unknown): AgentCellView | string {
-  if (!isObject(body)) return 'Expected {a, b, groundY, xpBath}';
-  const { a, b, groundY, xpBath } = body;
-  const int = (v: unknown, lo: number, hi: number) => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
-  if (!int(a, -234_375, 234_375) || !int(b, -234_375, 234_375)) return 'a and b must be integers (map cells, 128 blocks each)';
-  if (!int(groundY, -64, 318)) return 'groundY must be an integer between -64 and 318';
-  if (xpBath !== undefined && typeof xpBath !== 'boolean') return 'xpBath must be a boolean';
-  return { a: a as number, b: b as number, groundY: groundY as number, xpBath: xpBath === true };
-}
-
-/** Two agents never share a cell, and cells in one column stay 2 apart (doc/platform.md §4). */
-function cellProblem(hub: AgentHub, self: number | null, cell: AgentCellView): string | null {
-  for (const id of hub.ids()) {
-    if (id === self) continue;
-    const other = hub.cell(id);
-    if (other && cellsConflict(other, cell)) {
-      return `Too close to agent ${hub.get(id)?.name}'s cell (${other.a}, ${other.b}): cells in one column must be at least 2 apart`;
-    }
-  }
-  return null;
-}
-
 function parseNewAgent(body: unknown): NewAgent | string {
   if (!isObject(body)) return 'Expected a JSON object';
   const { name, url, token } = body;
@@ -519,14 +478,8 @@ function parseNewAgent(body: unknown): NewAgent | string {
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return 'url must be http or https';
   if (parsed.username || parsed.password) return 'url must not contain credentials';
-  let cell: AgentCellView | null = null;
-  if (body.cell !== undefined && body.cell !== null) {
-    const c = parseCell(body.cell);
-    if (typeof c === 'string') return c;
-    cell = c;
-  }
-  // the agent API lives under /v1 of the base URL; store the base without a trailing slash
-  return { name: name.trim(), url: parsed.origin + parsed.pathname.replace(/\/+$/, ''), token: token.trim(), cell };
+  // the agent API lives under /v2 of the base URL; store the base without a trailing slash
+  return { name: name.trim(), url: parsed.origin + parsed.pathname.replace(/\/+$/, ''), token: token.trim() };
 }
 
 function isSettings(body: unknown): body is AgentSettings {

@@ -3,8 +3,9 @@
 # test task sent through the agent API. See README.md.
 #
 #   maplab.sh start | restart | stop      as walklab/lab.sh (server + ZenithProxy with the plugin)
-#   maplab.sh platform                    build and stock the platform for cell (0, 0); resets the bot's inventory
-#   maplab.sh task [patch|tiny]           enable the module and PUT the test task
+#   maplab.sh platform [kind]             build and stock the platform for cell (0, 0), write it into the plugin config
+#                                         (ZenithProxy restarts to load it); resets the bot's inventory
+#   maplab.sh task [kind]                 enable the module and PUT the test task (same kind as the platform)
 #   maplab.sh status                      the agent's status (task, inventory, player)
 #   maplab.sh watch                       print state changes and task events until the task ends
 #   maplab.sh cancel                      DELETE the task
@@ -21,7 +22,7 @@ token() { python3 -c "import json;print(json.load(open('$CONF'))['api']['token']
 port() { python3 -c "import json;print(json.load(open('$CONF'))['api']['port'])"; }
 api() { # method path [body-file]
   local m=$1 p=$2; shift 2
-  curl -s -X "$m" -H "Authorization: Bearer $(token)" -H "Content-Type: application/json" "$@" "127.0.0.1:$(port)/v1/$p"
+  curl -s -X "$m" -H "Authorization: Bearer $(token)" -H "Content-Type: application/json" "$@" "127.0.0.1:$(port)/v2/$p"
 }
 
 case "${1:-}" in
@@ -32,7 +33,15 @@ case "${1:-}" in
     while IFS= read -r c; do "$WALKLAB/lab.sh" mc "$c"; sleep 0.05; done < "$OUT/platform.mcfunction"
     sleep 2
     "$WALKLAB/lab.sh" mc "clear WalkBot" "effect clear WalkBot" "$(tail -1 "$OUT/platform.mcfunction")"   # lab.py ends with the tp to the spawn
-    echo "platform built ($(wc -l < "$OUT/platform.mcfunction") commands)" ;;
+    echo "platform built ($(wc -l < "$OUT/platform.mcfunction") commands)"
+    # the platform lives in the plugin config, which ZenithProxy saves at shutdown: stop it, write, start it again
+    pkill -f "ZenithProxy-.*SNAPSHOT.jar" 2>/dev/null; sleep 4
+    python3 -I - "$CONF" "$(python3 -I "$LAB/lab.py" config "${2:-patch}")" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1])); c["platform"] = json.loads(sys.argv[2])
+json.dump(c, open(sys.argv[1], "w"), indent=2)
+PY
+    "$WALKLAB/lab.sh" restart ;;
   task)
     api PUT settings -d "$(api GET settings | python3 -c 'import json,sys; s=json.load(sys.stdin); s["enabled"]=True; print(json.dumps(s))')" >/dev/null
     python3 -I "$LAB/lab.py" task "${2:-patch}" > "$OUT/task.json"
@@ -52,10 +61,9 @@ for line in sys.stdin:
         if ev == "task": print(t, "EVENT", json.dumps(d), flush=True)
         elif ev == "status":
             task = d.get("task") or {}
-            p = d.get("player") or {}
             s = (task.get("state"), task.get("trip"), task.get("trips"), task.get("load"), task.get("holdRow"), json.dumps(task.get("paused")))
             if s != last:
-                print(t, "state=%s trip=%s/%s load=%s holdRow=%s paused=%s" % s, "pos=%.1f,%.1f,%.1f" % (p.get("x") or 0, p.get("y") or 0, p.get("z") or 0), flush=True)
+                print(t, "state=%s trip=%s/%s load=%s holdRow=%s paused=%s" % s, "walked=%sm" % task.get("metersWalked"), flush=True)
                 last = s
             if task.get("state") in ("DONE", "FAILED", "CANCELLED"): break
 ' | tee -a "$OUT/watch.log" ;;
