@@ -34,6 +34,8 @@ public final class Collector implements Activity {
 	private static final int WALK_TICKS = 300, LINGER_TICKS = 15, TOTAL_TICKS = 20 * 240, SPOTS = 4;
 	/** Pickup reach of the feet below / above the drop's own Y. */
 	private static final double BELOW = 2.3, ABOVE = 0.5;
+	/** Half the width of an item entity's box. */
+	private static final double ITEM_HALF = 0.125;
 	private static final Walker.Options WALK = new Walker.Options(Mode.BALANCED, false, false, false, false, Set.of(), Set.of(), false, 5_000, true);
 
 	private final BuildContext ctx;
@@ -233,8 +235,8 @@ public final class Collector implements Activity {
 	 * back to the depot). For each drop left in the sampled area:
 	 * <ul>
 	 * <li>under a block of its own column (with airplace a block can float over a drop in a one-high gap): that column;
-	 * <li>resting on built blocks (on top of a column too tall to reach from any cell around it): that column, so the
-	 * drop falls to the floor once it is mined down;
+	 * <li>resting on built blocks (on top of a column too tall to reach from any cell around it): the columns it lies
+	 * on (its own, or the next one whose top block's edge it lies on), so the drop falls once they are mined down;
 	 * <li>on the floor but walled in by tall columns: the columns around it standing two or more blocks high.
 	 * </ul>
 	 * BuildPhase clears them down to the floor, collects again, and AUDIT builds them back.
@@ -250,8 +252,21 @@ public final class Collector implements Activity {
 			int x = (int) Math.floor(d.x()), y = (int) Math.floor(d.y()), z = (int) Math.floor(d.z());
 			boolean covered = false;
 			for (int up = 1; up <= 4 && !covered; up++) covered = Hands.solid(x, y + up, z);
-			if (covered || y > floorFeet) {
+			if (covered) {
 				if (cell.sampled(x, z)) out.add(plugin.kelvinlby.mapartist.build.plan.MapGeometry.key(cell.pixelX(x), cell.pixelY(z)));
+				continue;
+			}
+			if (y > floorFeet) {
+				// resting on built blocks: the columns it lies on, which need not be its own (an item is 0.25 wide and
+				// often lies on the edge of the next column's top block, over an empty column of its own)
+				int below = y - 1;
+				for (int ox = -1; ox <= 1; ox++)
+					for (int oz = -1; oz <= 1; oz++) {
+						int bx = x + ox, bz = z + oz;
+						boolean under = d.x() + ITEM_HALF > bx && d.x() - ITEM_HALF < bx + 1 && d.z() + ITEM_HALF > bz && d.z() - ITEM_HALF < bz + 1;
+						if (under && Hands.solid(bx, below, bz) && cell.sampled(bx, bz))
+							out.add(plugin.kelvinlby.mapartist.build.plan.MapGeometry.key(cell.pixelX(bx), cell.pixelY(bz)));
+					}
 				continue;
 			}
 			for (int ox = -1; ox <= 1; ox++)
