@@ -40,12 +40,7 @@ export function Icon({ name, size = 18 }: { name: keyof typeof paths | string; s
 }
 
 export function BrandMark() {
-  const colors = ['#7fb238', '#d87f33', '#6699d8', '#e5e533', '#993333', '#f7e9a3', '#4c7f99', '#ffffff', '#7f3fb2'];
-  return (
-    <span className="brand-mark" aria-hidden="true">
-      {colors.map((c) => <span key={c} style={{ background: c }} />)}
-    </span>
-  );
+  return <img className="brand-mark" src="/map.png" alt="" aria-hidden="true" />;
 }
 
 // ---- theme ----

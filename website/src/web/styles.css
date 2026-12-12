@@ -74,8 +74,7 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
   padding: 18px 12px; border-right: 1px solid var(--border); background: var(--surface);
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; font-weight: 700; font-size: 16px; }
-.brand-mark { width: 26px; height: 26px; border-radius: 7px; display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; }
-.brand-mark span { display: block; }
+.brand-mark { width: 28px; height: 28px; image-rendering: pixelated; flex: none; }
 .nav-item {
   display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--radius-sm);
   color: var(--text-2); font-weight: 500; cursor: pointer; transition: background 0.15s var(--ease), color 0.15s;
