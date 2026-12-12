@@ -22,6 +22,7 @@ import plugin.kelvinlby.mapartist.build.TaskRecord.State;
 import plugin.kelvinlby.mapartist.build.edit.Collector;
 import plugin.kelvinlby.mapartist.build.io.Containers;
 import plugin.kelvinlby.mapartist.build.io.Inventory;
+import plugin.kelvinlby.mapartist.build.io.Elytra;
 import plugin.kelvinlby.mapartist.build.io.Inventory.Tool;
 import plugin.kelvinlby.mapartist.build.io.MapView;
 import plugin.kelvinlby.mapartist.build.io.WorldView;
@@ -71,7 +72,7 @@ public final class ServiceLayer {
 	/** Order within a priority: the first one wins. */
 	private static final List<Kind> RANK = List.of(Kind.DEATH, Kind.MAP_SELECTED, Kind.PLAYER_ATTACK, Kind.TOTEM_MISSING,
 		Kind.LOW_HEALTH, Kind.MOB_ATTACK, Kind.SERVER_RESTARTING, Kind.STRANGER, Kind.MAP_MOVED, Kind.TOOL_MISSING,
-		Kind.TOOL_CRITICAL, Kind.VERY_HUNGRY, Kind.INVENTORY_FULL, Kind.LEVER_ON, Kind.FOOD_LOW, Kind.HUNGRY, Kind.TOOL_LOW);
+		Kind.TOOL_CRITICAL, Kind.VERY_HUNGRY, Kind.INVENTORY_FULL, Kind.LEVER_ON, Kind.FOOD_LOW, Kind.HUNGRY, Kind.TOOL_LOW, Kind.ELYTRA);
 	/** Event needs that are not retried after a failed handling. */
 	private static final Set<Kind> ONE_SHOT = EnumSet.of(Kind.MOB_ATTACK, Kind.PLAYER_ATTACK, Kind.STRANGER, Kind.SERVER_RESTARTING, Kind.DEATH);
 
@@ -235,6 +236,14 @@ public final class ServiceLayer {
 			for (Tool t : OPTIONAL_TOOLS) {
 				if (now < toolUnavailableUntil[t.ordinal()]) continue;
 				if (toolLow(t)) detect(Kind.TOOL_LOW, Priority.DUE_AT_DEPOT, t.label + (t.durability() < 0 ? " missing" : " durability " + t.durability()));
+			}
+
+			// Elytra: fetched when missing, mended at the bath below ELYTRA_MEND (mending), swapped at the dump chest once
+			// worn out; after a failed fetch, not again for 10 minutes (the walks walk meanwhile)
+			if (bounceOn() && now >= elytraUnavailableUntil) {
+				int d = Elytra.kitDurability();
+				if (d < 0) detect(Kind.ELYTRA, Priority.DUE_AT_DEPOT, "missing");
+				else if (d < ELYTRA_WORN_OUT || (mendable() && d < ELYTRA_MEND)) detect(Kind.ELYTRA, Priority.DUE_AT_DEPOT, "durability " + d);
 			}
 
 			// Totem: AutoTotem refills from a spare within a few ticks; only an empty offhand that stays empty counts
@@ -411,6 +420,7 @@ public final class ServiceLayer {
 				() -> Steps.select(this, Hands.PICKAXE),
 				() -> Steps.waitUntil(this, () -> !Proxy.getInstance().isConnected(), 600_000, null));
 			case INVENTORY_FULL -> unload();
+			case ELYTRA -> elytraService();
 		};
 	}
 
@@ -540,6 +550,75 @@ public final class ServiceLayer {
 
 			@Override public void abort() {}
 		};
+	}
+
+	// Elytra (§6.4)
+
+	/** Below this a non-mending elytra (or one the bath did not mend) is swapped: about two of the longest bounces. */
+	static final int ELYTRA_WORN_OUT = ElytraTravel.need(400);
+	/** Below this a mending elytra is mended at the bath. */
+	static final int ELYTRA_MEND = 150;
+	/** No elytra fetch attempt before this time (the dump chest had none usable). */
+	private long elytraUnavailableUntil;
+
+	private static boolean bounceOn() {
+		return plugin.kelvinlby.mapartist.MapArtistPlugin.CONFIG.get().engine.elytraBounce;
+	}
+
+	private boolean mendable() {
+		return Elytra.kitMending() && ctx.task.xpBath != null;
+	}
+
+	/**
+	 * The elytra need: a mending one is mended at the bath (with any damaged mending tool); one still worn out after
+	 * that, or a non-mending one, goes back into dumpChest and the best one there is taken. None usable there: a warning,
+	 * no retry for 10 minutes, and the walks walk.
+	 */
+	private Activity elytraService() {
+		return Steps.seq(
+			() -> Elytra.kitDurability() >= 0 && mendable() && Elytra.kitDurability() < ELYTRA_MEND ? new Mend(ctx, this, true) : null,
+			Steps.when(() -> Elytra.kitDurability() < ELYTRA_WORN_OUT, this::swapElytra));
+	}
+
+	/** The worn-out elytra into dumpChest, the best one there taken (and worn when no chestplate is carried). */
+	private Activity swapElytra() {
+		BlockPos dump = ctx.task.dumpChest;
+		return Steps.seq(
+			Steps.when(() -> Elytra.worn() && Elytra.kitDurability() < ELYTRA_WORN_OUT, Elytra::takeOff),
+			Steps.when(() -> Elytra.carriedSlot() >= 0 && Elytra.kitDurability() < ELYTRA_WORN_OUT,
+				() -> Containers.put(dump, Elytra.carriedSlot())),
+			Steps.when(() -> Elytra.kitDurability() < 0, this::takeElytra),
+			this::wearCarriedElytra);
+	}
+
+	/** The best elytra from dumpChest into a free slot; none, or only worn-out ones: put back, a warning, no retry for 10 minutes. */
+	private Activity takeElytra() {
+		int free = freeMainSlot();
+		if (free < 0) return Steps.done();
+		Activity take = Containers.take(ctx.task.dumpChest, plugin.kelvinlby.mapartist.build.io.Elytra::is, Items.BEST_TOOL, 1, free);
+		return Steps.seq(() -> new Activity() {
+			@Override
+			public Status tick() {
+				Status s = take.tick();
+				if (s == Status.RUNNING) return s;
+				if (s == Status.FAILED || Elytra.kitDurability() < ELYTRA_WORN_OUT) {
+					elytraUnavailableUntil = now() + 600_000;
+					ctx.reporter.warn(s == Status.FAILED ? "no elytra in the dump chest" : "only worn-out elytras in the dump chest",
+						s == Status.FAILED ? take.failure() : String.valueOf(Elytra.kitDurability()));
+				}
+				return Status.DONE;
+			}
+
+			@Override public boolean atSafePoint() { return take.atSafePoint(); }
+			@Override public void abort() { take.abort(); }
+		}, Steps.when(() -> Elytra.carriedSlot() >= 0 && Elytra.kitDurability() < ELYTRA_WORN_OUT,
+			() -> Containers.put(ctx.task.dumpChest, Elytra.carriedSlot())));
+	}
+
+	/** A carried elytra put on when nothing else is worn on the chest and no chestplate is carried (it then takes no slot). */
+	private Activity wearCarriedElytra() {
+		if (Elytra.worn() || Elytra.carriedSlot() < 0 || Elytra.chest() != null || Elytra.chestplateSlot() >= 0) return null;
+		return Elytra.wear(true);
 	}
 
 	private static final Tool[] OPTIONAL_TOOLS = {Tool.SHOVEL, Tool.AXE};
@@ -842,10 +921,12 @@ public final class ServiceLayer {
 			.then(Steps.when(() -> s.spareTool && spareSlot() == SPARE_SLOT_NONE && freeMainSlot() >= 0,
 				() -> optional(Containers.take(ctx.task.dumpChest, Items.PICKAXE_TEST, Items.BEST_TOOL, 1, freeMainSlot()), "no spare pickaxe in the dump chest")))
 			.then(Steps.when(() -> !Inventory.totemInOffhand(), this::fetchTotem))
+			.then(Steps.when(() -> bounceOn() && Elytra.kitDurability() < 0 && freeMainSlot() >= 0, this::takeElytra))
 			.then(Steps.when(() -> Inventory.food() < 64 && ctx.task.foodChest != null,
 				() -> supplied(Containers.take(ctx.task.foodChest, Items.FOOD_TEST, Items.BEST_FOOD, 64 - Inventory.food(), Inventory.FOOD),
 					Items.FOOD, "no food in the food chest")))
-			.then(Containers::arrange);
+			.then(Containers::arrange)
+			.then(this::wearCarriedElytra);
 	}
 
 	/** RESTORE's inventory part: tools and spare food back, original items back if settings.restoreInventory, lever off. */
@@ -857,6 +938,9 @@ public final class ServiceLayer {
 			Steps.when(() -> ctx.record.leverOn && ctx.task.xpBath != null, () -> new Mend(ctx, this, false)),
 			Steps.when(() -> !Hotbar.empty(Hotbar.stack(Inventory.PICKAXE)), () -> Containers.put(dump, Inventory.PICKAXE)));
 		for (Tool t : OPTIONAL_TOOLS) seq.then(Steps.when(() -> t.durability() >= 0, () -> Containers.put(dump, t.slot)));
+		// the elytra back like the tools (off the chest first; a carried chestplate goes back on)
+		seq.then(Steps.when(Elytra::worn, Elytra::takeOff));
+		seq.then(Steps.when(() -> Elytra.carriedSlot() >= 0, () -> Containers.put(dump, Elytra.carriedSlot())));
 		seq.then(Steps.when(() -> s.tools.contains(Items.id(Hotbar.stack(Inventory.EXTRA_TOOL))), () -> Containers.put(dump, Inventory.EXTRA_TOOL)));
 		for (int slot = Hotbar.MAIN_START; slot <= Hotbar.MAIN_END; slot++) {
 			int sl = slot;

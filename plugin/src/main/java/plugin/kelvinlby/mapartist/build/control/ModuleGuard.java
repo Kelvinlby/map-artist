@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.zenith.module.api.Module;
 import com.zenith.module.impl.AntiAFK;
+import com.zenith.module.impl.AutoArmor;
 import com.zenith.module.impl.AutoDrop;
 import com.zenith.module.impl.AutoEat;
 import com.zenith.module.impl.AutoFish;
@@ -45,7 +46,10 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  *       the offhand, where the totem belongs);</li>
  *   <li><b>Click</b> is always enabled; its {@code holdLeftClick}, {@code holdRightClick} and {@code holdSneak} are set false;</li>
  *   <li><b>on:</b> AutoEat (with {@code hungerThreshold = 6}), AutoTotem, AutoRespawn;</li>
- *   <li><b>untouched:</b> AutoArmor (only equips better armor; welcome after a death), AutoDisconnect, AutoReconnect,
+ *   <li><b>saved, paused only while gliding:</b> AutoArmor (only equips better armor; welcome after a death), but it
+ *       takes a worn elytra off for any chestplate carried, so {@link #autoArmor} pauses it while the elytra is worn for a
+ *       bounce with a chestplate in the inventory;</li>
+ *   <li><b>untouched:</b> AutoDisconnect, AutoReconnect,
  *       ActiveHours, Requeue, SessionTimeLimit, QueueWarning (connection management), ActionLimiter, AntiKick, AntiLeak,
  *       CoordObfuscation (act on connected players only), AutoReply, Spammer, ExtraChat, ChatHistory, VisualRange,
  *       ReplayMod (chat, alerts, recording; no movement or items).</li>
@@ -62,6 +66,7 @@ public final class ModuleGuard {
 	private ModuleGuard() {}
 
 	private static final String ALLOW_SPECTATOR = "server.spectator.allowSpectator";
+	private static final String AUTO_ARMOR = "client.extra.autoArmor.enabled";
 
 	/** One config value: key in the saved JSON, its module (re-synced after a change), accessors, the task's value or null. */
 	private record Setting(String key, Class<? extends Module> module, Supplier<Boolean> getBool, Consumer<Boolean> setBool,
@@ -117,6 +122,9 @@ public final class ModuleGuard {
 			() -> CONFIG.client.extra.autoTotem.enabled, v -> CONFIG.client.extra.autoTotem.enabled = v, true),
 		Setting.bool("client.extra.autoRespawn.enabled", AutoRespawn.class,
 			() -> CONFIG.client.extra.autoRespawn.enabled, v -> CONFIG.client.extra.autoRespawn.enabled = v, true),
+		// paused by autoArmor(false) while an elytra is worn; saved so that restore puts the user's value back
+		Setting.bool(AUTO_ARMOR, AutoArmor.class,
+			() -> CONFIG.client.extra.autoArmor.enabled, v -> CONFIG.client.extra.autoArmor.enabled = v, null),
 		// forced and restored by ControlLock; saved here only so that a restart still knows the user's value
 		Setting.bool(ALLOW_SPECTATOR, null,
 			() -> CONFIG.server.spectator.allowSpectator, v -> CONFIG.server.spectator.allowSpectator = v, null)
@@ -196,6 +204,20 @@ public final class ModuleGuard {
 		if (CONFIG.client.extra.antiafk.enabled == on) return;
 		CONFIG.client.extra.antiafk.enabled = on;
 		sync(Set.of(AntiAFK.class));
+		saveConfigAsync();
+	}
+
+	/**
+	 * AutoArmor paused (false) while the elytra is worn with a chestplate carried, else back to the user's value as
+	 * {@link #apply} saved it. Outside a guarded task it does nothing.
+	 */
+	public static synchronized void autoArmor(boolean on) {
+		if (applied == null) return;
+		JsonElement saved = applied.get(AUTO_ARMOR);
+		boolean want = on && saved != null && saved.isJsonPrimitive() && saved.getAsBoolean();
+		if (CONFIG.client.extra.autoArmor.enabled == want) return;
+		CONFIG.client.extra.autoArmor.enabled = want;
+		sync(Set.of(AutoArmor.class));
 		saveConfigAsync();
 	}
 

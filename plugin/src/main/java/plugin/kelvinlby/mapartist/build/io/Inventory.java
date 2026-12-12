@@ -183,12 +183,12 @@ public final class Inventory {
 	}
 
 	/**
-	 * True for item ids I7 protects: filled maps, tools (pickaxes, axes, shovels, hoes, shears), food, totems and shulker
-	 * boxes. Never deposited by {@link Containers#deposit} / {@link Containers#depositAll}.
+	 * True for item ids I7 protects: filled maps, tools (pickaxes, axes, shovels, hoes, shears), the elytra, food, totems
+	 * and shulker boxes. Never deposited by {@link Containers#deposit} / {@link Containers#depositAll}.
 	 */
 	public static boolean protectedItem(String itemId) {
 		if (itemId == null) return false;
-		return Items.FILLED_MAP.equals(itemId) || Items.TOTEM.equals(itemId) || Items.tool(itemId) || Items.food(itemId)
+		return Items.FILLED_MAP.equals(itemId) || Items.TOTEM.equals(itemId) || Items.tool(itemId) || Elytra.is(itemId) || Items.food(itemId)
 			|| Items.shulker(itemId);
 	}
 
@@ -203,9 +203,11 @@ public final class Inventory {
 			ItemStack s = stack(i);
 			String id = Items.id(s);
 			if (id == null) continue;
-			if (Items.tool(id)) tools.add(new TaskRunner.Tool(id, Items.durability(s), Items.maxDamage(s), Items.mending(s)));
+			if (Items.tool(id) || Elytra.is(id)) tools.add(new TaskRunner.Tool(id, Items.durability(s), Items.maxDamage(s), Items.mending(s)));
 			if (Items.nutrition(s) > 0) food += s.getAmount();
 		}
+		ItemStack chest = Elytra.chest();
+		if (Elytra.worn()) tools.add(new TaskRunner.Tool(Elytra.ID, Items.durability(chest), Items.maxDamage(chest), Items.mending(chest)));
 		return new TaskRunner.InventoryStatus(items, tools, food, totemInOffhand(), null, null);
 	}
 }

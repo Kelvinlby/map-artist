@@ -95,6 +95,27 @@ public final class Walker {
 		public static final Options WALK_ONLY = new Options(Mode.BALANCED, false, false, false, false, Set.of(), Set.of(), false, 15_000, true);
 	}
 
+	/**
+	 * Something that may carry the bot part of a walk's way before the walk itself (an elytra bounce): asked once per
+	 * walk; null walks all the way.
+	 */
+	public interface Flight {
+		Leg leg(WalkPlanner.Goal goal, Options options);
+	}
+
+	/** A leg run before the walk, one tick at a time on the walker's tick; the walk goes on from wherever it ends. */
+	public interface Leg {
+		/** One tick; true once over (the bot on the ground, at rest). */
+		boolean tick();
+
+		/** The walk was cancelled or replaced: let go now. */
+		void abort();
+
+		String status();
+	}
+
+	private volatile Flight flight;
+	private Leg leg;
 	private Trip trip;
 	private WalkEngine engine;
 	private BlockSource world;
@@ -122,6 +143,11 @@ public final class Walker {
 
 	// API
 
+	/** Installs (or with null removes) the {@link Flight} asked at the start of every walk. */
+	public void flight(Flight flight) {
+		this.flight = flight;
+	}
+
 	/** Walks to the block {@code x, y, z} (feet in that block), or anywhere in column {@code x, z} when {@code y} is null. */
 	public synchronized CompletableFuture<Result> walkTo(int x, Integer y, int z, Options options) {
 		return walkTo(new WalkPlanner.Goal(x, y, z), options);
@@ -131,6 +157,13 @@ public final class Walker {
 		finish(Outcome.CANCELLED, "replaced by a new walk");
 		holding = false;
 		trip = new Trip(goal, options, new CompletableFuture<>());
+		Flight f = flight;
+		try {
+			leg = f == null ? null : f.leg(goal, options);
+		} catch (RuntimeException e) {
+			LOG.warn("Walker: flight hook failed, walking", e);
+			leg = null;
+		}
 		controller = new WalkController(forbidden());
 		controller.setGoal(goal, options.mode());
 		generation++;
@@ -200,6 +233,15 @@ public final class Walker {
 	}
 
 	private void finish(Outcome outcome, String message) {
+		if (leg != null) {
+			Leg l = leg;
+			leg = null;
+			try {
+				l.abort();
+			} catch (RuntimeException e) {
+				LOG.warn("Walker: leg abort failed", e);
+			}
+		}
 		if (trip == null) return;
 		trace("end: " + outcome + " " + message);
 		Trip done = trip;
@@ -230,6 +272,25 @@ public final class Walker {
 	}
 
 	private void tickWalk() {
+		if (leg != null) {
+			boolean over;
+			try {
+				over = leg.tick();
+			} catch (RuntimeException e) {
+				LOG.warn("Walker: leg failed, walking from here", e);
+				over = true;
+			}
+			status = leg.status();
+			if (!over) {
+				trace("leg: " + status);
+				return;
+			}
+			LOG.info("Walker: leg over ({}), walking on to {}", status, describe(trip.goal()));
+			trace("leg over: " + status);
+			leg = null;
+			joinTicks = 0;
+			lostSince = 0;
+		}
 		ensureEngine();
 		if (++joinTicks < 3) {
 			status = "waiting";

@@ -7,7 +7,9 @@ public record Need(Kind kind, Priority priority, String detail) {
 
 	public enum Kind {
 		HUNGRY, VERY_HUNGRY, FOOD_LOW, TOOL_LOW, TOOL_CRITICAL, TOOL_MISSING, LEVER_ON, TOTEM_MISSING, LOW_HEALTH,
-		MOB_ATTACK, PLAYER_ATTACK, STRANGER, DEATH, MAP_MOVED, MAP_SELECTED, SERVER_RESTARTING, INVENTORY_FULL
+		MOB_ATTACK, PLAYER_ATTACK, STRANGER, DEATH, MAP_MOVED, MAP_SELECTED, SERVER_RESTARTING, INVENTORY_FULL,
+		/** The kit's elytra missing, to mend, or worn out (only with engine.elytraBounce). */
+		ELYTRA
 	}
 
 	/** Needs that need no walking (may run between holds, §6). */

@@ -71,6 +71,11 @@ public class MapArtistConfig {
         public boolean rotationPlace = true;
         /** Placements per tick (and per 310 ms window) when {@link #rotationPlace} is false; the printer's default 9. */
         public int multiPlace = 9;
+        /**
+         * Long walks over a straight run of flat, clear floor start with an elytra sprint-jump bounce (no rockets) when
+         * the kit has an elytra with durability for the trip; off: always walk.
+         */
+        public boolean elytraBounce = true;
     }
 
     public static class Api {
