@@ -43,8 +43,17 @@ public interface TaskRunner {
 	/** {@code event: task}. kind: done, failed, cancelled, paused, resumed, warning, defect, supply. */
 	record TaskEvent(String id, String kind, String reason, Object detail) {}
 
-	/** {@code status.inventory}: block counts by item id, tool durability left, food count, totem in offhand. */
-	record InventoryStatus(Map<String, Integer> items, List<Tool> tools, int food, boolean totem) {}
+	/**
+	 * {@code status.inventory}: block counts by item id, tool durability left, food count, totem in offhand; during a task
+	 * also the restock chests' last read contents ({@code chests}) and the remaining trips' estimated demand
+	 * ({@code needed}), each null when unknown.
+	 */
+	record InventoryStatus(Map<String, Integer> items, List<Tool> tools, int food, boolean totem,
+						   Map<String, Integer> chests, Map<String, Integer> needed) {
+		public InventoryStatus withTask(Map<String, Integer> chests, Map<String, Integer> needed) {
+			return new InventoryStatus(items, tools, food, totem, chests, needed);
+		}
+	}
 
 	record Tool(String item, int durability, int maxDurability, boolean mending) {}
 }

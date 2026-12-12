@@ -206,6 +206,6 @@ public final class Inventory {
 			if (Items.tool(id)) tools.add(new TaskRunner.Tool(id, Items.durability(s), Items.maxDamage(s), Items.mending(s)));
 			if (Items.nutrition(s) > 0) food += s.getAmount();
 		}
-		return new TaskRunner.InventoryStatus(items, tools, food, totemInOffhand());
+		return new TaskRunner.InventoryStatus(items, tools, food, totemInOffhand(), null, null);
 	}
 }

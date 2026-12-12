@@ -226,10 +226,27 @@ function inventory(): InventoryStatus {
   const block = task && !TERMINAL.has(task.status.state) ? Object.values(task.input.palette)[0] : undefined;
   return {
     items: block ? { [block]: 64 * (1 + (task!.status.load % 3)) } : {},
-    tools: [{ item: 'minecraft:diamond_pickaxe', durability: 1500, maxDurability: 1561, mending: true }],
+    tools: [
+      { item: 'minecraft:diamond_pickaxe', durability: 1500, maxDurability: 1561, mending: true },
+      { item: 'minecraft:diamond_shovel', durability: 380, maxDurability: 1561, mending: true },
+      { item: 'minecraft:netherite_axe', durability: 140, maxDurability: 2031, mending: false },
+    ],
     food: 32,
     totem: true,
+    ...(block ? mockStock(task!) : {}),
   };
+}
+
+/** Fake restock chest contents and remaining demand: each palette block shrinks as the map is verified. */
+function mockStock(t: MockTask): { chests: Record<string, number>; needed: Record<string, number> } {
+  const left = 1 - t.status.pixelsVerified / BLUEPRINT_BYTES;
+  const chests: Record<string, number> = { 'minecraft:map': 4 };
+  const needed: Record<string, number> = {};
+  Object.values(t.input.palette).forEach((item, i) => {
+    needed[item] = Math.round(((i % 3) + 1) * 900 * left);
+    chests[item] = Math.max(0, needed[item]! + (i % 4 === 3 ? -200 : 400) - 64 * (t.status.load % 3));
+  });
+  return { chests, needed };
 }
 
 function emit(kind: TaskEvent['kind'], reason: string | null, detail: unknown = null): void {

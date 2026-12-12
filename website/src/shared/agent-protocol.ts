@@ -203,6 +203,10 @@ export interface InventoryStatus {
   tools: InventoryTool[];
   food: number;
   totem: boolean;
+  /** While a task runs: restock chest contents by item id (or color token) as last read. Absent/null otherwise. */
+  chests?: Record<string, number> | null;
+  /** While a task runs: estimated blocks the remaining trips still place, by item id (or color token). Absent/null before the plan. */
+  needed?: Record<string, number> | null;
 }
 
 export type TaskEventKind = 'done' | 'failed' | 'cancelled' | 'paused' | 'resumed' | 'warning' | 'defect' | 'supply';

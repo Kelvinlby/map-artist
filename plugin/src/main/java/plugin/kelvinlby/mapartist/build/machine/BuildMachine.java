@@ -372,10 +372,15 @@ public final class BuildMachine implements TaskRunner {
 	}
 
 	@Override
-	public InventoryStatus inventory() {
+	public synchronized InventoryStatus inventory() {
 		if (!Game.online()) return null;
 		try {
-			return Inventory.summary();
+			InventoryStatus inv = Inventory.summary();
+			Run r = run;
+			if (inv == null || r == null || r.record.state.terminal()) return inv;
+			Map<String, Integer> chests = r.chestStock.isEmpty() ? null : new java.util.TreeMap<>(r.chestStock);
+			Map<String, Integer> needed = r.remainingDemand == null ? null : new java.util.TreeMap<>(r.remainingDemand);
+			return inv.withTask(chests, needed);
 		} catch (RuntimeException e) {
 			return null;
 		}

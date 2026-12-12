@@ -96,7 +96,9 @@ Snapshot of runtime state.
     "items": {"minecraft:red_concrete": 192, "minecraft:resin_block": 64},
     "tools": [{"item": "minecraft:diamond_pickaxe", "durability": 1402, "maxDurability": 1561, "mending": true}],
     "food": 48,
-    "totem": true
+    "totem": true,
+    "chests": {"minecraft:map": 3, "minecraft:red_concrete": 1408, "minecraft:resin_block": 576},
+    "needed": {"minecraft:red_concrete": 2210, "minecraft:resin_block": 320}
   }
 }
 ```
@@ -116,6 +118,7 @@ Snapshot of runtime state.
 - `player.uuid` is the player's profile UUID (with dashes); agents older than this addition omit it.
 - `account` is the Minecraft account and a swap in progress (see [Account](#account)); agents without account swapping omit it.
 - `inventory` is `null` while offline or when the agent cannot run tasks. `items`: count by item id (blocks, maps, panes...). `tools`: every tool carried, with durability left. `food`: food items carried. `totem`: a totem is in the offhand. The scheduler uses it to send supplies before a `PAUSED(supply)` happens. Agents older than this addition omit the field.
+  - `chests`: while a task runs, the restock chests' contents by item id (or color token), as the agent last read them (a chest it has not opened yet this task is missing); absent or `null` without a running task or before the first chest is read. `needed`: while a task runs, the estimated blocks the remaining trips still place, by item id (or color token), from the current trip on, with mined blocks reused; absent or `null` before the plan. Agents older than this addition omit both.
 
 ### `GET /v2/settings`, `PUT /v2/settings`
 
