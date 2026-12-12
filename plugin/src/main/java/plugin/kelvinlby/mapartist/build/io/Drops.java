@@ -13,42 +13,94 @@ import java.util.Set;
 import static com.zenith.Globals.CACHE;
 
 /**
- * Ages of item drops: when each item entity was first seen in ZenithProxy's entity cache. The server despawns a drop
- * after {@code settings.dropDespawnSeconds} (a server setting, 300 s in vanilla); the build collects before that. A drop
- * that was already lying there when first seen counts from then, so its age is a lower bound. Scanned once per client
- * tick by the build machine; client tick thread only.
+ * Ages of the item drops on the platform: every drop that appears there is tracked from the moment it is first seen, with
+ * its last known position, and stays tracked while it is out of view (its chunk unloaded), so walking away and back,
+ * or a restart (the list is saved in the task record), does not restart its clock: the item's real age is not sent to
+ * clients. Drops elsewhere (other people's) are ignored. A tracked drop is forgotten when it is gone from a chunk in
+ * view (picked up, merged or despawned), or once it is older than the lifetime (despawned wherever it lay).
+ * <p>
+ * The server despawns a drop after {@code settings.dropDespawnSeconds}; the build collects before that. A drop first
+ * seen far off or after a gap in scanning (not one the bot saw fall: its own breaks drop within reach) may be older than
+ * it looks and is taken as half its lifetime old. Scanned once per client tick by the build machine; client tick thread
+ * only.
  */
 public final class Drops {
-	private static final Map<Integer, Long> FIRST_SEEN = new HashMap<>();
+	/** A tracked drop: when it was first seen (wall clock) and where it was last seen. */
+	public record Tracked(int id, long bornMs, double x, double y, double z) {}
+
+	private static final Map<Integer, Tracked> TRACKED = new HashMap<>();
 	/** Drops the collector tried every standing cell for: not counted as due again (no collect-edit loop over them). */
 	private static final Set<Integer> ABANDONED = new HashSet<>();
+	/** Distance within which a new drop counts as one the bot saw fall (its own breaks are within reach). */
+	private static final double WATCH_RANGE = 8;
+	/** A pause in scanning longer than this means drops first seen next may be old. */
+	private static final long GAP_MILLIS = 5_000;
+	/** A tracked id seen again further than this from where it was is another entity (ids are reused after a server restart). */
+	private static final double SAME_DROP = 4;
+	private static long lastScan;
+	/** Which (x, z) block columns are the platform; nothing until the build sets it. */
+	private static java.util.function.BiPredicate<Integer, Integer> platform = (x, z) -> false;
 
 	private Drops() {}
 
-	/** Records new item entities and forgets the ones gone. */
+	/** Sets the platform's area (the cell, its north strip, the lane and the depot, with a margin). */
+	public static void platform(java.util.function.BiPredicate<Integer, Integer> area) {
+		platform = area == null ? (x, z) -> false : area;
+	}
+
+	/** The tracked drops, to save in the task record. */
+	public static java.util.List<Tracked> export() {
+		return java.util.List.copyOf(TRACKED.values());
+	}
+
+	/** Restores the tracked drops saved in the task record (after a restart). */
+	public static void restore(java.util.List<Tracked> saved) {
+		TRACKED.clear();
+		if (saved != null) for (Tracked t : saved) if (t != null) TRACKED.put(t.id(), t);
+	}
+
+	/** Records new drops on the platform, moves the ones seen again, and forgets the ones gone. */
 	public static void scan() {
 		long now = System.currentTimeMillis();
+		long life = lifetimeMillis();
+		boolean gap = lastScan == 0 || now - lastScan > GAP_MILLIS;
+		lastScan = now;
 		Set<Integer> present = new HashSet<>();
+		double bx = com.zenith.Globals.BOT.getX(), bz = com.zenith.Globals.BOT.getZ();
 		for (Entity e : CACHE.getEntityCache().getEntities().values()) {
 			if (e == null || e.getEntityType() != EntityType.ITEM || e.isRemoved()) continue;
+			if (!platform.test((int) Math.floor(e.getX()), (int) Math.floor(e.getZ()))) continue;
 			present.add(e.getEntityId());
-			FIRST_SEEN.putIfAbsent(e.getEntityId(), now);
+			Tracked t = TRACKED.get(e.getEntityId());
+			if (t != null && Math.hypot(e.getX() - t.x(), e.getZ() - t.z()) <= SAME_DROP + Math.abs(e.getY() - t.y())) {
+				TRACKED.put(t.id(), new Tracked(t.id(), t.bornMs(), e.getX(), e.getY(), e.getZ()));
+				continue;
+			}
+			boolean unwatched = gap || Math.hypot(e.getX() - bx, e.getZ() - bz) > WATCH_RANGE;
+			TRACKED.put(e.getEntityId(), new Tracked(e.getEntityId(), unwatched ? now - life / 2 : now, e.getX(), e.getY(), e.getZ()));
 		}
-		FIRST_SEEN.keySet().retainAll(present);
-		ABANDONED.retainAll(present);
+		var chunks = CACHE.getChunkCache();
+		TRACKED.values().removeIf(t -> !present.contains(t.id())
+			&& (now - t.bornMs() > life || chunks.get((int) Math.floor(t.x()) >> 4, (int) Math.floor(t.z()) >> 4) != null));
+		ABANDONED.retainAll(TRACKED.keySet());
 	}
 
 	/** Milliseconds since the drop was first seen (0 when not seen yet). */
 	public static long ageMillis(int entityId) {
-		Long t = FIRST_SEEN.get(entityId);
-		return t == null ? 0 : System.currentTimeMillis() - t;
+		Tracked t = TRACKED.get(entityId);
+		return t == null ? 0 : System.currentTimeMillis() - t.bornMs();
 	}
 
 	/** The age of the oldest drop in the box, in milliseconds (0 when there is none). */
 	public static long oldestMillis(BlockPos min, BlockPos max) {
-		long oldest = 0;
-		for (WorldView.Drop d : WorldView.drops(min, max))
-			if (!ABANDONED.contains(d.entityId())) oldest = Math.max(oldest, ageMillis(d.entityId()));
+		long oldest = 0, now = System.currentTimeMillis();
+		// tracked drops, in view or not
+		for (Tracked t : TRACKED.values()) {
+			if (ABANDONED.contains(t.id())) continue;
+			if (t.x() < min.getX() || t.x() >= max.getX() + 1 || t.z() < min.getZ() || t.z() >= max.getZ() + 1) continue;
+			if (t.y() < min.getY() || t.y() >= max.getY() + 1) continue;
+			oldest = Math.max(oldest, now - t.bornMs());
+		}
 		return oldest;
 	}
 

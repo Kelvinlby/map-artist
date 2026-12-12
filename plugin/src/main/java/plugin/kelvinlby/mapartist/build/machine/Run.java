@@ -132,6 +132,21 @@ final class Run {
 	Run(BuildMachine machine, TaskRecord record) {
 		this.machine = machine;
 		this.record = record;
+		if (record.task != null && record.task.platform != null) {
+			plugin.kelvinlby.mapartist.build.Cell cell = record.task.cell();
+			int cx = cell.centerX(), cz = cell.centerZ();
+			// the platform: the cell with its north strip and a margin, the lane and the stations south of it
+			plugin.kelvinlby.mapartist.build.io.Drops.platform((x, z) -> x >= cx - 80 && x <= cx + 80 && z >= cz - 80 && z <= cz + 210);
+			plugin.kelvinlby.mapartist.build.io.Drops.restore(record.drops);
+		}
+		if (record.task != null && record.task.settings != null) {
+			int reserve = record.task.settings.toolReserve;
+			// every mining, the walker's too, keeps tools above the reserve (I4)
+			plugin.kelvinlby.mapartist.interact.Tools.allowed = st -> {
+				int d = plugin.kelvinlby.mapartist.build.io.Items.durability(st);
+				return d < 0 || d > reserve;
+			};
+		}
 		if (record.task != null && record.task.palette != null)
 			plugin.kelvinlby.mapartist.build.io.Items.colorKeyed(record.task.palette.values(),
 				java.util.List.of(record.task.filler == null ? "minecraft:resin_block" : record.task.filler, BuildPlanner.DIRT));

@@ -32,10 +32,18 @@ public final class Tools {
 	}
 
 	/**
+	 * Which stacks any mining may use, also the walker's own (paths dug through): set by the build module to keep tools
+	 * above their reserve, so a walk never wears a tool out (it broke both lab shovels). Null or all: every stack.
+	 */
+	public static volatile java.util.function.Predicate<ItemStack> allowed = s -> true;
+
+	/**
 	 * The hotbar slot (container slot 36-44) whose stack {@code usable} accepts mining the block fastest, the held one
 	 * on a tie; -1 when none can. An empty slot (the bare hand) is offered to {@code usable} as null.
 	 */
-	public static int bestHotbarSlot(Block block, java.util.function.Predicate<ItemStack> usable) {
+	public static int bestHotbarSlot(Block block, java.util.function.Predicate<ItemStack> usable0) {
+		java.util.function.Predicate<ItemStack> gate = allowed;
+		java.util.function.Predicate<ItemStack> usable = gate == null ? usable0 : s -> usable0.test(s) && (s == null || gate.test(s));
 		int held = Hotbar.HOTBAR_START + Hotbar.selected();
 		int best = -1, bestTicks = Integer.MAX_VALUE;
 		int heldTicks = usable.test(Hotbar.empty(Hotbar.stack(held)) ? null : Hotbar.stack(held)) ? breakTicks(block, Hotbar.stack(held)) : -1;

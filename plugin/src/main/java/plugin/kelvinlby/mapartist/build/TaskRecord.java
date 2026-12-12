@@ -42,6 +42,8 @@ public class TaskRecord {
 	 * all of them.
 	 */
 	public long[] standing;
+	/** The drops tracked on the platform with when each was first seen (io.Drops), so a restart keeps their ages. */
+	public List<plugin.kelvinlby.mapartist.build.io.Drops.Tracked> drops = new ArrayList<>();
 	/** Where the bot died, while its drops are not recovered. */
 	public BlockPos deathPos;
 	public long deathTimeMs;
