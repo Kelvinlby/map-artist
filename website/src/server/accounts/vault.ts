@@ -11,7 +11,7 @@
  */
 
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const VERSION = 'v1';
@@ -36,11 +36,16 @@ export class Vault {
     if (dataDir === ':memory:') return new Vault(randomBytes(KEY_BYTES));
     const file = path.join(dataDir, 'account.key');
     if (existsSync(file)) {
+      const mode = statSync(file).mode & 0o777;
+      if (mode & 0o077) {
+        console.warn(`${file} was readable by others (mode ${mode.toString(8)}); made private (0600)`);
+        chmodSync(file, 0o600);
+      }
       const key = Buffer.from(readFileSync(file, 'utf8').trim(), 'base64');
       if (key.length !== KEY_BYTES) throw new Error(`${file} does not hold a 32-byte base64 key`);
       return new Vault(key);
     }
-    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const key = randomBytes(KEY_BYTES);
     writeFileSync(file, key.toString('base64') + '\n', { mode: 0o600, flag: 'wx' });
     chmodSync(file, 0o600);

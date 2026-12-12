@@ -2,3 +2,16 @@
 /.idea/
 /.vscode/
 .DS_Store
+
+# Credentials, wherever they end up: never committed
+mc_auth_cache.json
+account.key
+*.key
+*.pem
+.env
+.env.*
+**/data/
+**/run/
+website.db*
+*credentials*.txt
+.claude/settings.local.json

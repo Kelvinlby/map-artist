@@ -19,15 +19,18 @@ import { loadSettings } from './settings.ts';
 import { Store } from './store.ts';
 import { themeCss } from './theme.ts';
 
+// everything this process writes (database, WAL, account key, logs it opens) is private to this user
+process.umask(0o077);
 const settings = loadSettings();
-const store = new Store(path.join(settings.dataDir, 'website.db'));
+const vault = Vault.load(settings.dataDir);
+const store = new Store(path.join(settings.dataDir, 'website.db'), vault);
 const hub = new AgentHub(store);
 const auth = new Auth(store, settings);
 const dispatcher = new Dispatcher(store, hub);
 const live = new LiveTracker(hub, store, dispatcher);
-const mcAccounts = new McAccounts(store, Vault.load(settings.dataDir), new Microsoft());
+const mcAccounts = new McAccounts(store, vault, new Microsoft());
 mcAccounts.agentName = (id) => hub.get(id)?.name ?? null;
-const accounts = new AgentAccounts(store, hub, mcAccounts);
+const accounts = new AgentAccounts(store, hub, mcAccounts, { allowPlainLinks: settings.allowPlainAgentLinks });
 hub.start();
 accounts.start();
 mcAccounts.start();

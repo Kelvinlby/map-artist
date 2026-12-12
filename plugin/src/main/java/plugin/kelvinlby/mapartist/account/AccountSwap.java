@@ -63,6 +63,18 @@ public final class AccountSwap {
     private long generation;
 
     public AccountSwap() {
+        // ZenithProxy writes its auth cache (the account's Microsoft refresh token) with default permissions, again on
+        // every background refresh: keep it readable by this user only
+        Thread.ofVirtual().name("map-artist-auth-cache-perms").start(() -> {
+            while (true) {
+                privateAuthCache();
+                try {
+                    Thread.sleep(60_000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        });
         EVENT_BUS.subscribe(this,
             of(MsaDeviceCodeLoginEvent.class, this::onDeviceCode),
             of(ClientLoginFailedEvent.class, e -> { if (phase == Phase.LOGIN) error = "Login failed"; }));
@@ -201,6 +213,7 @@ public final class AccountSwap {
             var profile = session.getMinecraftProfile().getUpToDateUnchecked();
             session.getMinecraftPlayerCertificates().getUpToDateUnchecked();
             Authenticator.INSTANCE.saveAuthCache(session);
+            privateAuthCache();
             Authenticator.INSTANCE.updateConfig(session);
             com.zenith.Globals.saveConfig();
             LOG.info("MapArtist: signed in as {} from the saved sign-in", profile.getName());
@@ -209,6 +222,18 @@ public final class AccountSwap {
             // the message only: never the request (it carries the token)
             LOG.warn("MapArtist: saved sign-in refused: {}", e.getClass().getSimpleName());
             return false;
+        }
+    }
+
+    /** Owner read/write only on ZenithProxy's auth cache file (POSIX file systems; elsewhere left to the OS). */
+    static void privateAuthCache() {
+        java.nio.file.Path file = Authenticator.AUTH_CACHE_FILE.toPath();
+        try {
+            if (!java.nio.file.Files.exists(file)) return;
+            var want = java.nio.file.attribute.PosixFilePermissions.fromString("rw-------");
+            if (!java.nio.file.Files.getPosixFilePermissions(file).equals(want)) java.nio.file.Files.setPosixFilePermissions(file, want);
+        } catch (UnsupportedOperationException | java.io.IOException e) {
+            // not POSIX, or the file is being replaced: next round
         }
     }
 

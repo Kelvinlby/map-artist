@@ -49,13 +49,14 @@ export function fakeMicrosoft() {
 
 export function testApp() {
   const settings = { ...loadSettings({ ORIGIN, INSECURE_COOKIES: '1' }), dataDir: ':memory:' };
-  const store = new Store(':memory:');
+  const vault = Vault.load(':memory:', {});
+  const store = new Store(':memory:', vault);
   const hub = new AgentHub(store);
   const auth = new Auth(store, settings);
   const dispatcher = new Dispatcher(store, hub);
   const live = new LiveTracker(hub, store, dispatcher);
   const microsoft = fakeMicrosoft();
-  const mcAccounts = new McAccounts(store, Vault.load(':memory:', {}), microsoft);
+  const mcAccounts = new McAccounts(store, vault, microsoft);
   mcAccounts.agentName = (id) => hub.get(id)?.name ?? null;
   const accounts = new AgentAccounts(store, hub, mcAccounts);
   const api = createApi({ settings, store, hub, auth, dispatcher, live, accounts, mcAccounts });

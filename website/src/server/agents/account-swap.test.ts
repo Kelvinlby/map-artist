@@ -163,4 +163,6 @@ test('a revoked sign-in is refused before anything happens on the agent', async 
   assert.equal((await view(admin))?.status?.account?.swap, null);
   assert.match((await accounts(alice))[0]!.error ?? '', /add the account again/);
   assert.equal((await alice.call('GET', '/heads/00000000-0000-0000-0000-000000000000')).status, 404);
+  // another member's saved account is not even confirmed to exist
+  assert.equal((await bob.call('GET', `/heads/${ALICE_MC}`)).status, 404);
 });

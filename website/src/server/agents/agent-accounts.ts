@@ -53,10 +53,14 @@ export class AgentAccounts {
   private readonly heads = new Map<string, { at: number; png: Buffer | null }>();
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(store: Store, hub: AgentHub, accounts: McAccounts, fetchFn: typeof fetch = fetch) {
+  private readonly allowPlainLinks: boolean;
+
+  constructor(store: Store, hub: AgentHub, accounts: McAccounts, opts: { allowPlainLinks?: boolean; fetch?: typeof fetch } = {}) {
     this.store = store;
     this.hub = hub;
     this.accounts = accounts;
+    this.allowPlainLinks = opts.allowPlainLinks ?? false;
+    const fetchFn = opts.fetch ?? fetch;
     this.fetch = fetchFn;
   }
 
@@ -96,6 +100,10 @@ export class AgentAccounts {
   async swap(viewer: Viewer, agentId: number, accountId: number): Promise<void> {
     const account = this.accounts.usable(viewer, accountId);
     this.usable(agentId);
+    const url = this.hub.get(agentId)?.url ?? '';
+    if (!this.allowPlainLinks && !privateLink(url)) {
+      throw new AccountError(409, 'This agent\'s link is plain http to another host: a sign-in is only sent over https, to a loopback address (an SSH tunnel), or with AGENT_PLAIN_HTTP=1 on a private network');
+    }
     const token = await this.accounts.tokenForAgent(account.id);
     await this.hub.accountSwap(agentId, token);
     // the swap counts as over once the agent has reported it under way and then not (or after the grace time):
@@ -191,13 +199,14 @@ export class AgentAccounts {
   }
 
   /**
-   * The skin (64 x 64 PNG) of a player one of the agents plays as, for the avatar (the browser crops the face).
-   * Null for any other UUID, so this is no open proxy. Fetched from Mojang's session server, cached.
+   * The skin (64 x 64 PNG) of a player one of the agents plays as, or of a saved account the viewer may see, for the
+   * avatar (the browser crops the face). Null for any other UUID: no open proxy, and no way to learn who saved what. Fetched from Mojang's session server, cached.
    */
-  async skin(uuid: string): Promise<Buffer | null> {
+  async skin(uuid: string, viewer: Viewer): Promise<Buffer | null> {
     if (!UUID.test(uuid)) return null;
+    const saved = this.store.mcAccountByUuid(uuid);
     const shown = this.hub.list().some((v) => v.status?.account?.uuid === uuid || v.status?.player?.uuid === uuid)
-      || this.store.mcAccountByUuid(uuid) !== null;
+      || (saved !== null && (viewer.role === 'admin' || saved.ownerId === viewer.id));
     if (!shown) return null;
     const hit = this.heads.get(uuid);
     if (hit && Date.now() - hit.at < HEAD_TTL_MS) return hit.png;
@@ -220,5 +229,17 @@ export class AgentAccounts {
     if (this.heads.size >= HEAD_CACHE_MAX) this.heads.delete(this.heads.keys().next().value!);
     this.heads.set(uuid, { at: Date.now(), png });
     return png;
+  }
+}
+
+/** An agent URL a sign-in may travel over: https, or plain http to this machine (loopback, e.g. an SSH tunnel). */
+export function privateLink(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'https:') return true;
+    const h = u.hostname.replace(/^\[|\]$/g, '');
+    return u.protocol === 'http:' && (h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h));
+  } catch {
+    return false;
   }
 }

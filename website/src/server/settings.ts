@@ -25,6 +25,12 @@ export interface Settings {
   trustProxy: boolean;
   /** UI accent color, #rrggbb. Configured here only, never from the web UI. */
   accent: string;
+  /**
+   * Send saved Microsoft sign-ins to agents over plain http on another host (env AGENT_PLAIN_HTTP=1): only when the
+   * network itself is private and encrypted (VPN). By default a sign-in goes only to an https or loopback agent URL
+   * (an SSH tunnel ends on loopback).
+   */
+  allowPlainAgentLinks: boolean;
 }
 
 const root = path.resolve(import.meta.dirname, '../..');
@@ -48,5 +54,6 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     secureCookies: env.INSECURE_COOKIES !== '1',
     trustProxy: env.TRUST_PROXY === '1',
     accent: accent.toLowerCase(),
+    allowPlainAgentLinks: env.AGENT_PLAIN_HTTP === '1',
   };
 }

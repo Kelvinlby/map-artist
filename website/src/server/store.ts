@@ -4,7 +4,7 @@
  * Schema changes go in MIGRATIONS; never edit a migration that has shipped.
  */
 
-import { mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { Role, TaskState } from '../shared/website-api.ts';
@@ -226,17 +226,66 @@ const MIGRATIONS: string[] = [
 
 type Row = Record<string, SQLInputValue>;
 
+/** Seals secrets at rest (accounts/vault.ts). Without one (the user script) agent tokens are read as stored. */
+export interface Secrets {
+  seal(plain: string, aad: string): string;
+  open(sealed: string, aad: string): string;
+}
+
+const SEALED = /^v1\./;
+const agentAad = (id: number) => `agent:${id}:token`;
+
 /** Task columns without the blueprint. */
 const TASK_COLS = 't.id, t.project_id, t.idx, t.col, t.row, t.state, t.agent_id, t.attempt, t.agent_task_id, t.started_at, t.finished_at, t.error, t.map_id, t.colors';
 
 export class Store {
   private readonly db: DatabaseSync;
+  private readonly secrets: Secrets | null;
 
-  constructor(file: string) {
-    if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
+  /**
+   * The data directory and the database files are made private to this user (0700 / 0600): they hold sealed sign-ins,
+   * session hashes and the account key. With `secrets`, agent API tokens are sealed at rest too.
+   */
+  constructor(file: string, secrets: Secrets | null = null) {
+    this.secrets = secrets;
+    if (file !== ':memory:') {
+      const dir = path.dirname(file);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
+    }
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
+    if (file !== ':memory:') for (const f of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
     this.migrate();
+    if (secrets) this.sealAgentTokens();
+  }
+
+  /** Agent tokens stored before sealing existed are sealed in place. */
+  private sealAgentTokens(): void {
+    for (const r of this.all('SELECT id, token FROM agents')) {
+      const token = String(r.token);
+      if (!SEALED.test(token)) this.run('UPDATE agents SET token = ? WHERE id = ?', this.secrets!.seal(token, agentAad(Number(r.id))), Number(r.id));
+    }
+  }
+
+  private agentToken(id: number, stored: string): string {
+    if (!this.secrets || !SEALED.test(stored)) return stored;
+    try {
+      return this.secrets.open(stored, agentAad(id));
+    } catch {
+      // another key (account.key lost or ACCOUNT_KEY changed): the agent shows as unauthorized until it is added again
+      console.error(`Agent ${id}: its token cannot be opened with this account key; remove and add the agent again`);
+      return '';
+    }
+  }
+
+  /** After a secret is erased: copy the WAL into the database (whose freed pages secure_delete zeroes) and empty it. */
+  private scrubWal(): void {
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch {
+      // busy: the next checkpoint does it
+    }
   }
 
   private migrate(): void {
@@ -277,16 +326,22 @@ export class Store {
   // ---- agents ----
 
   listAgents(): AgentRecord[] {
-    return this.all('SELECT * FROM agents ORDER BY id').map(toAgent);
+    return this.all('SELECT * FROM agents ORDER BY id').map(toAgent).map((a) => ({ ...a, token: this.agentToken(a.id, a.token) }));
   }
 
   addAgent(a: Omit<AgentRecord, 'id'>): AgentRecord {
-    const r = this.run('INSERT INTO agents (name, url, token) VALUES (?, ?, ?)', a.name, a.url, a.token);
-    return { id: Number(r.lastInsertRowid), ...a };
+    return this.transaction(() => {
+      const r = this.run('INSERT INTO agents (name, url, token) VALUES (?, ?, ?)', a.name, a.url, '');
+      const id = Number(r.lastInsertRowid);
+      this.run('UPDATE agents SET token = ? WHERE id = ?', this.secrets ? this.secrets.seal(a.token, agentAad(id)) : a.token, id);
+      return { id, ...a };
+    });
   }
 
   removeAgent(id: number): boolean {
-    return this.run('DELETE FROM agents WHERE id = ?', id).changes > 0;
+    const removed = this.run('DELETE FROM agents WHERE id = ?', id).changes > 0;
+    if (removed) this.scrubWal();
+    return removed;
   }
 
   // ---- users ----
@@ -333,7 +388,9 @@ export class Store {
   }
 
   deleteUser(id: number): boolean {
-    return this.run('DELETE FROM users WHERE id = ?', id).changes > 0;
+    const removed = this.run('DELETE FROM users WHERE id = ?', id).changes > 0;
+    if (removed) this.scrubWal(); // their saved sign-ins went with them
+    return removed;
   }
 
   // ---- sessions ----
@@ -586,7 +643,9 @@ export class Store {
   }
 
   deleteMcAccount(id: number): boolean {
-    return this.run('DELETE FROM mc_accounts WHERE id = ?', id).changes > 0;
+    const removed = this.run('DELETE FROM mc_accounts WHERE id = ?', id).changes > 0;
+    if (removed) this.scrubWal();
+    return removed;
   }
 
   close(): void {

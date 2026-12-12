@@ -21,6 +21,7 @@ import { Store } from '../src/server/store.ts';
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { admin: { type: 'boolean', default: false } } });
 const [command, nameRaw, arg] = positionals;
 const name = nameRaw?.trim().toLowerCase();
+process.umask(0o077);
 const store = new Store(path.join(loadSettings().dataDir, 'website.db'));
 
 function need(): NonNullable<ReturnType<Store['userByName']>> {

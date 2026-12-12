@@ -323,7 +323,7 @@ export function createApi(deps: ApiDeps): Hono<Env> {
   api.post('/agents/:id/account/logout', accountAction('agent.account.logout', (v, id) => accounts.logout(v, id), 202));
 
   api.get('/heads/:uuid', async (c) => {
-    const png = await accounts.skin(c.req.param('uuid').toLowerCase());
+    const png = await accounts.skin(c.req.param('uuid').toLowerCase(), viewerOf(c));
     if (!png) return fail(c, 404, 'No skin');
     return c.body(new Uint8Array(png), 200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=1800' });
   });
