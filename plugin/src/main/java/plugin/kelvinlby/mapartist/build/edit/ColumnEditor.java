@@ -177,7 +177,17 @@ public final class ColumnEditor implements Activity {
 		}
 	}
 
+	/** Columns that already match, skipped in one tick: a load lists every required column, most of them untouched. */
+	private static final int SKIP_PER_TICK = 512;
+
 	private void plan() {
+		// skip loaded columns that already match without spending a tick on each (a 64-row trip lists thousands)
+		for (int n = 0; n < SKIP_PER_TICK && index < edits.size() && !touched; n++) {
+			ColumnEdit c = edits.get(index);
+			Surface cs = ctx.world.at(MapGeometry.px(c.key()), MapGeometry.py(c.key()));
+			if (cs == null || !Audit.matches(c, cs)) break;
+			nextColumn(null);
+		}
 		if (index >= edits.size()) {
 			phase = Phase.DONE;
 			return;

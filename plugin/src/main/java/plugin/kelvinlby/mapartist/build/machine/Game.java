@@ -88,12 +88,13 @@ final class Game {
 			.yaw(BOT.getYaw()).pitch(BOT.getPitch()).priority(Walker.INPUT_PRIORITY).build());
 	}
 
-	/** Right-click the held item into the air (looking straight up), for CREATE_MAP. */
+	/** Right-click the held item into the air (looking straight up), for CREATE_MAP; one above standStill, which
+	 * comes first in the tick and would win a tie. */
 	static void useHeldItem(Object owner) {
 		INPUTS.submit(InputRequest.builder().owner(owner)
 			.input(Input.builder().rightClick(true).leftClick(false).hand(Hand.MAIN_HAND).clickTarget(ClickTarget.None.INSTANCE)
 				.clickRequiresRotation(false).build())
-			.yaw(BOT.getYaw()).pitch(-90f).priority(Walker.INPUT_PRIORITY).build());
+			.yaw(BOT.getYaw()).pitch(-90f).priority(Walker.INPUT_PRIORITY + 1).build());
 	}
 
 	static ItemStack stack(int slot) {

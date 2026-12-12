@@ -76,6 +76,8 @@ public final class BuildPlanner {
 	private final int[] lastNeed = new int[MapGeometry.KEYS];
 	/** Per trip: colored pixels per color id (the demand estimate). */
 	private final int[][] colorCount;
+	/** Per trip and color: finalized pixels with shade NORMAL (a ground-colored one can stay untouched ground). */
+	private final int[][] normalCount;
 	private Map<String, Integer> peak;
 
 	/**
@@ -103,6 +105,7 @@ public final class BuildPlanner {
 		finalized = new int[n][];
 		topRow = new int[n][128];
 		colorCount = new int[n][64];
+		normalCount = new int[n][64];
 		Arrays.fill(lastNeed, -1);
 		for (Trip t : trips) buildChains(t);
 		for (int t = 0; t < n; t++) {
@@ -221,7 +224,11 @@ public final class BuildPlanner {
 				chains.add(new int[]{x, head, len});
 				top[x] = Math.min(top[x], head);
 				for (int r = head; r < head + len; r++) lastNeed[key(x, r)] = t.index();
-				for (int r = head + 1; r < head + len; r++) colorCount[t.index()][colorAt[MapGeometry.index(x, r)]]++;
+				for (int r = head + 1; r < head + len; r++) {
+					int c = colorAt[MapGeometry.index(x, r)];
+					colorCount[t.index()][c]++;
+					if (MapGeometry.shade(blueprint[MapGeometry.index(x, r)]) == MapGeometry.NORMAL) normalCount[t.index()][c]++;
+				}
 			}
 		}
 		int n = chains.size();
@@ -287,9 +294,26 @@ public final class BuildPlanner {
 		return req;
 	}
 
-	private static Surface surface(SurfaceView world, int x, int y) {
+	private Surface surface(SurfaceView world, int x, int y) {
 		Surface s = world == null ? null : world.at(x, y);
-		return s != null ? s : new Surface(GROUND, UNKNOWN_COLOR, List.of());
+		return s != null ? s : unknown();
+	}
+
+	/** Map color of the untouched ground; {@link #UNKNOWN_COLOR} until {@link #groundColor(int)} is called. */
+	private int groundColor = UNKNOWN_COLOR;
+
+	/**
+	 * The map color of the untouched ground (superflat grass: 1). A column the world view cannot see (null: its chunk is
+	 * not loaded, as the band usually is not from the depot, ~120 blocks away) then counts as untouched ground of that
+	 * color, so a ground-colored requirement costs nothing. Without it, an unseen column matched no color, every
+	 * level looked equally costly, and the lab's first trip raised and withdrew grass for the whole band.
+	 */
+	public void groundColor(int color) {
+		groundColor = color;
+	}
+
+	private Surface unknown() {
+		return new Surface(GROUND, groundColor, List.of());
 	}
 
 	/** Edits to bring a column to level v with top col (statemachine_sim {@code cost}). */
@@ -380,7 +404,11 @@ public final class BuildPlanner {
 	public Map<String, Integer> demand(int fromTrip, int count) {
 		int[] sum = new int[64];
 		for (int t = Math.max(0, fromTrip); t < Math.min(trips.size(), fromTrip + count); t++)
-			for (int c = 0; c < 64; c++) sum[c] += colorCount[t][c];
+			for (int c = 0; c < 64; c++) {
+				sum[c] += colorCount[t][c];
+				// NORMAL pixels of the ground's color stay untouched ground (level 1 under a level-1 neighbor): no block
+				if (c == groundColor) sum[c] -= normalCount[t][c];
+			}
 		Map<String, Integer> out = new TreeMap<>();
 		for (int c = 0; c < 64; c++) if (sum[c] > 0) out.merge(palette.get(c), sum[c], Integer::sum);
 		return out;
@@ -443,7 +471,7 @@ public final class BuildPlanner {
 
 	/** {@code column_ops}: the items mined and placed to bring a column to {@code want}. */
 	Ops columnOps(Surface s, ColumnReq req) {
-		if (s == null) s = new Surface(GROUND, UNKNOWN_COLOR, List.of());
+		if (s == null) s = unknown();
 		if (satisfied(s, req)) return Ops.NONE;
 		List<String> places = new ArrayList<>();
 		int cur = s.level();

@@ -234,6 +234,12 @@ final class PreparePhase {
 	 * CREATE_MAP: on the lane's first standing block inside the cell, select hotbar 8 holding exactly one empty map, use
 	 * it, deselect at once, record the new map id and wait for its data.
 	 */
+	/** A slot 9..44 other than hotbar 8 holding a filled map, or -1. */
+	private static int filledMapSlot() {
+		for (int s = Inventory.MAIN_START; s < Inventory.OFFHAND; s++) if (s != Inventory.MAP && MapView.mapIdIn(s) != null) return s;
+		return -1;
+	}
+
 	private static void createMap(Run r) {
 		TaskRecord rec = r.record;
 		Cell cell = rec.task.cell();
@@ -259,16 +265,11 @@ final class PreparePhase {
 					r.stage = 0;
 					return;
 				}
-				int inHotbar = Game.emptyMaps(Inventory.MAP), total = Inventory.count(MAP);
-				if (inHotbar == 0) {
+				// A stack of empty maps works too: with more than one, the filled map lands in another slot and stage 3
+				// swaps it into hotbar 8; the leftover empty maps go back to their chest afterwards. (Splitting a stack
+				// needs cursor clicks, which ZenithProxy cannot predict: see Containers.key.)
+				if (Game.emptyMaps(Inventory.MAP) == 0) {
 					r.go(State.FETCH_MAP);
-					return;
-				}
-				if (total > 1) {
-					BlockPos chest = rec.task.restockChests.get(MAP);
-					Status s = r.drive("create-extra", () -> Containers.deposit(chest, Map.of(MAP, total - 1)));
-					if (s == Status.FAILED) r.pause("cannot put back extra empty maps: " + r.finished.failure(), null);
-					else if (s == Status.DONE) r.stage = 0; // walked away: back to the lane
 					return;
 				}
 				r.stage = 2;
@@ -288,6 +289,14 @@ final class PreparePhase {
 			}
 			case 3 -> {
 				Integer id = MapView.mapIdIn(Inventory.MAP);
+				if (id == null && filledMapSlot() >= 0) {
+					// made from a stack: the filled map is elsewhere. Never use the stack again (a second map).
+					r.createMapUse = false;
+					Game.deselectMap(r.machine);
+					Status s = r.drive("create-arrange", Containers::arrange);
+					if (s == Status.FAILED) r.pause("cannot move the new map to hotbar 8: " + r.finished.failure(), null);
+					return;
+				}
 				if (id != null) {
 					r.createMapUse = false;
 					Game.deselectMap(r.machine);
@@ -302,7 +311,7 @@ final class PreparePhase {
 					r.stageTicks = 0;
 					return;
 				}
-				if (r.stageTicks % 20 == 0 && Game.selected() == 8) Game.useHeldItem(r.machine);
+				if (r.stageTicks % 20 == 0 && Game.selected() == 8 && filledMapSlot() < 0) Game.useHeldItem(r.machine);
 				if (r.stageTicks > 100) {
 					r.createMapUse = false;
 					Game.deselectMap(r.machine);
@@ -311,6 +320,15 @@ final class PreparePhase {
 			}
 			default -> {
 				Game.deselectMap(r.machine);
+				if (Inventory.count(MAP) > 0) {
+					BlockPos chest = rec.task.restockChests.get(MAP);
+					Status s = r.drive("create-extra", () -> Containers.depositAll(chest, MAP::equals));
+					if (s == Status.FAILED) {
+						r.warn("could not put back the extra empty maps: " + r.finished.failure(), Map.of());
+						r.stage = 5;
+					}
+					if (r.stage != 5) return;
+				}
 				if (MapView.complete(rec.mapId)) {
 					r.clearTrip();
 					r.go(State.NEXT_TRIP);

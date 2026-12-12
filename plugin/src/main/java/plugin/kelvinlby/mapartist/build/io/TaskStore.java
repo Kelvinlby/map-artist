@@ -28,7 +28,7 @@ public final class TaskStore {
 	/** Least time between two {@link #saveIfDue} writes. */
 	public static final long SAVE_INTERVAL_MS = 5_000;
 
-	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().serializeNulls().create();
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create(); // no serializeNulls: a null JsonObject field (savedModules) does not read back
 
 	private final Path file;
 	private long lastSaveMs;

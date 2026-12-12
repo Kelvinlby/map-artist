@@ -6,6 +6,7 @@ import com.zenith.feature.inventory.actions.MoveToHotbarSlot;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ContainerType;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.MoveToHotbarAction;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
+import static com.zenith.Globals.CACHE;
 import plugin.kelvinlby.mapartist.build.Activity;
 import plugin.kelvinlby.mapartist.interact.Rotations;
 import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
@@ -217,7 +218,7 @@ public final class Containers {
 				}
 				int dst = storeSlot(item, -1);
 				if (dst < 0) return null; // inventory full: done with what fits
-				return move(id(), src, topStack(src), slotOf(dst), Inventory.stack(dst), need);
+				return List.of(shift(id(), src)); // whole stacks: may overshoot by up to one stack
 			}
 			return null;
 		}
@@ -261,26 +262,30 @@ public final class Containers {
 			for (var e : want.entrySet()) {
 				String item = e.getKey();
 				if (Inventory.protectedItem(item)) continue;
-				int src = -1;
 				int carried = 0;
-				for (int s = Inventory.MAIN_START; s < Inventory.OFFHAND; s++) {
-					ItemStack st = Inventory.stack(s);
-					if (st != null && item.equals(Items.id(st))) {
-						carried += st.getAmount();
-						if (src < 0) src = s;
-					}
+				for (int sl = Inventory.MAIN_START; sl < Inventory.OFFHAND; sl++) {
+					ItemStack st = Inventory.stack(sl);
+					if (st != null && item.equals(Items.id(st))) carried += st.getAmount();
 				}
 				int remaining = e.getValue() == Integer.MAX_VALUE ? carried
 					: e.getValue() - (start.getOrDefault(item, 0) - now.getOrDefault(item, 0));
-				if (remaining <= 0 || src < 0) continue;
-				int dst = roomFor(item);
-				if (dst < 0) {
+				if (remaining <= 0) continue;
+				// the largest whole stack that fits in what is left (no splitting: see key()); a remainder smaller
+				// than every stack stays carried
+				int src = -1, srcAmount = 0;
+				for (int sl = Inventory.MAIN_START; sl < Inventory.OFFHAND; sl++) {
+					ItemStack st = Inventory.stack(sl);
+					if (st != null && item.equals(Items.id(st)) && st.getAmount() <= remaining && st.getAmount() > srcAmount) {
+						src = sl;
+						srcAmount = st.getAmount();
+					}
+				}
+				if (src < 0) continue;
+				if (roomFor(item) < 0) {
 					full = true;
 					return null;
 				}
-				ItemStack stack = Inventory.stack(src);
-				if (remaining >= stack.getAmount() || remaining > MAX_SPLIT) return List.of(shift(id(), slotOf(src)));
-				return move(id(), slotOf(src), stack, dst, topStack(dst), remaining);
+				return List.of(shift(id(), slotOf(src)));
 			}
 			return null;
 		}
@@ -311,8 +316,8 @@ public final class Containers {
 		private final Predicate<String> test;
 		private final ToIntFunction<Integer> best;
 		private final int count, toSlot;
-		private int target = -1;
-		private boolean taken, swapped;
+		private int src = -1;
+		private boolean taken;
 
 		Take(BlockPos pos, Predicate<String> test, ToIntFunction<Integer> best, int count, int toSlot) {
 			super(pos);
@@ -330,21 +335,6 @@ public final class Containers {
 		@Override
 		List<InventoryAction> act() {
 			if (taken) return null;
-			if (target < 0) {
-				target = toSlot == Inventory.OFFHAND ? storeSlot(null, -1) : toSlot;
-				if (target < 0) {
-					fail("no free inventory slot");
-					return null;
-				}
-			}
-			if (Inventory.stack(target) != null) {
-				int free = storeSlot(null, target);
-				if (free < 0) {
-					fail("no free inventory slot");
-					return null;
-				}
-				return List.of(left(id(), slotOf(target)), left(id(), slotOf(free)));
-			}
 			List<Integer> candidates = new ArrayList<>();
 			for (int i = 0; i < top(); i++) {
 				String id = Items.id(topStack(i));
@@ -355,24 +345,65 @@ public final class Containers {
 				return null;
 			}
 			if (best != null) candidates.sort(Comparator.comparingInt((Integer i) -> best.applyAsInt(i)).reversed());
-			int src = candidates.get(0);
+			src = candidates.get(0);
+			if (!hand()) {
+				taken = true;
+				return List.of(shift(id(), src)); // somewhere in the inventory
+			}
+			ItemStack at = Inventory.stack(toSlot);
+			ItemStack from = topStack(src);
+			if (at != null && Items.id(at).equals(Items.id(from)) && at.getAmount() < Items.maxStack(at)) {
+				taken = true;
+				return List.of(shift(id(), src)); // tops up the partial stack in the target slot first
+			}
+			if (at != null) {
+				// clear the target: swap it with an empty main slot
+				int free = -1;
+				for (int sl = Inventory.MAIN_START; sl <= Inventory.MAIN_END && free < 0; sl++) if (Inventory.stack(sl) == null) free = sl;
+				if (free < 0) {
+					fail("no free inventory slot");
+					return null;
+				}
+				return List.of(new MoveToHotbarSlot(id(), slotOf(free), key(toSlot)));
+			}
 			taken = true;
-			return move(id(), src, topStack(src), slotOf(target), null, count);
+			return List.of(new MoveToHotbarSlot(id(), src, key(toSlot)));
+		}
+
+		/** True for targets a number-key swap reaches: the hotbar and the offhand. */
+		private boolean hand() {
+			return toSlot >= Inventory.PICKAXE;
 		}
 
 		@Override
 		List<InventoryAction> post() {
-			if (toSlot != Inventory.OFFHAND || swapped) return null;
-			swapped = true;
-			if (target < 0 || Inventory.stack(target) == null) return null;
-			return List.of(new MoveToHotbarSlot(0, target, MoveToHotbarAction.OFF_HAND));
+			if (!hand()) return null;
+			// the player inventory shows the item only once the server confirms it: wait (POST_TICKS bounds the wait)
+			String id = Inventory.item(toSlot);
+			return id != null && test.test(id) ? null : List.of();
 		}
 
 		@Override
 		void finish() {
-			String id = Inventory.item(toSlot);
-			if (id == null || !test.test(id)) fail("the item did not arrive in slot " + toSlot);
+			if (hand()) {
+				String id = Inventory.item(toSlot);
+				if (id == null || !test.test(id)) fail("the item did not arrive in slot " + toSlot);
+			} else {
+				int got = 0;
+				for (var e : moved().entrySet()) if (test.test(e.getKey()) && e.getValue() < 0) got -= e.getValue();
+				if (got <= 0) fail("the item did not arrive");
+			}
 		}
+	}
+
+	/**
+	 * Number key for a hotbar slot (36..44) or the offhand (45). Every container click here is one server-side action
+	 * (shift-click or number-key swap), never a cursor sequence: ZenithProxy predicts a click from its cached cursor,
+	 * which it does not update itself, so a burst of cursor clicks went wrong in the lab (a picked-up stack stayed on
+	 * the cursor and landed in the first free slots when the chest closed).
+	 */
+	static MoveToHotbarAction key(int slot) {
+		return slot == Inventory.OFFHAND ? MoveToHotbarAction.OFF_HAND : MoveToHotbarAction.valueOf("SLOT_" + (slot - Inventory.PICKAXE + 1));
 	}
 
 	private static final class Put extends ContainerOp {
@@ -464,7 +495,7 @@ public final class Containers {
 					fail("the map left slot " + mapSlot);
 					return null;
 				}
-				return List.of(left(id(), slotOf(mapSlot)), left(id(), 0));
+				return List.of(shift(id(), slotOf(mapSlot))); // a filled map goes to the map slot (0)
 			}
 			if (topStack(1) == null) {
 				int pane = -1;
@@ -473,19 +504,18 @@ public final class Containers {
 					fail("no glass pane", Items.GLASS_PANE);
 					return null;
 				}
-				return List.of(left(id(), slotOf(pane)), right(id(), 1), left(id(), slotOf(pane)));
+				return List.of(shift(id(), slotOf(pane))); // panes go to slot 1; the rest come back when it closes
 			}
 			if (topStack(2) == null) {
 				if (++waitResult > 60) fail("the table gives no locked map");
 				return List.of();
 			}
-			int dst = Inventory.stack(mapSlot) == null ? mapSlot : storeSlot(null, -1);
-			if (dst < 0) {
+			if (storeSlot(null, -1) < 0 && Inventory.stack(mapSlot) != null) {
 				fail("no free inventory slot");
 				return null;
 			}
 			taken = true;
-			return List.of(left(id(), 2), left(id(), slotOf(dst)));
+			return List.of(shift(id(), 2)); // the locked copy; post() swaps it into hotbar 8 if it lands elsewhere
 		}
 
 		@Override

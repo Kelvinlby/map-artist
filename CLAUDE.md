@@ -11,7 +11,7 @@ Two separate programs plus the contract between them. Each folder builds on its 
 plugin/     the agent: ZenithProxy plugin, Java 25 + Gradle. Package plugin.kelvinlby.mapartist, plugin id map-artist
 website/    the coordinator: web app, TypeScript + Node 24 + npm
 protocol/   agent-api.md: the HTTP API between them (source of truth)
-doc/        research notes on Minecraft map mechanics (MC 26.3) and designs (build paradigm, agent build state machine)
+doc/        research notes on Minecraft map mechanics (MC 26.3) and designs (build paradigm, agent build state machine, platform)
 ```
 
 ## Rules
@@ -48,6 +48,10 @@ src/main/java/plugin/kelvinlby/mapartist/
                            States (block knowledge by ZenithProxy state id), WalkWorld (live chunk cache view)
   navigate/geom/           MC-style BlockPos / Vec3 / AABB / Direction / Mth used by the walker
   interact/                reusable block utils: BlockBreaker, BlockPlacer, Tools (break speed), Hotbar, Rotations
+  build/                   the build module (doc/build-state-machine.md): BuildTask input, TaskRecord (task.json),
+                           Cell coordinates, Activity, TaskRunner; plan/ (BuildPlanner, pure, JUnit-tested), control/
+                           (ControlLock, ModuleGuard), io/ (Containers, Inventory, MapView, WorldView, TickClock,
+                           TaskStore), edit/ (ColumnEditor, Collector, Audit), service/ (needs, §6), machine/ (BuildMachine)
 ```
 
 ### Walker
@@ -58,7 +62,14 @@ src/main/java/plugin/kelvinlby/mapartist/
 - Input/inventory priority 8000: above AntiAFK (5000, on by default, walks and sneaks), SpawnPatrol and ZenithProxy's pathfinder (7000); below Click, AutoEat, AutoArmor, AutoTotem. AntiAFK's occasional hand swing (50000) takes a single tick.
 - `Walker.trace()` keeps the last 200 ticks (keys, look, body, step) for debugging.
 - Test harness `navigate/WalkLab`: off unless env `MAPARTIST_WALKLAB` or file `plugins/map-artist/walklab.port` (in ZenithProxy's working dir, e.g. `plugin/run/`) holds a port; then `GET /walk?x=&y=&z=[&mode=&mine=&place=&interact=&timeout=]`, `/state`, `/trace`, `/cancel` on 127.0.0.1. Gradle's `run` does not pass env vars through, so use the file. Driven by `plugin/walklab/lab.sh` (setup / start / restart / test / precise / stop): a local offline Paper 26.3 server, test courses, and a check that every walk rests in its exact goal block; see its README. Run it after changing the walker.
+- Map-art lab `plugin/maplab/maplab.sh` (start / platform / task / watch / status / cancel / stop): on the walk lab's server, builds the platform of `doc/platform.md` for cell (0, 0) and runs a whole task through the agent API. Run it after changing the build module (`build/`).
 - Not ported: flight, highway travel, paired mining (PacketMine), entity avoidance (planner still supports `Avoid`), airplace, air-supply tracking (assumed full), incident logs.
+
+### Build module
+
+- Container clicks are single server-side actions (shift-click or number-key swap), never cursor sequences: ZenithProxy plans a click from its cached cursor, which it does not update itself, so cursor bursts misfire. So a withdraw may overshoot by a stack and stacks are never split.
+- Inputs that must win over the machine's per-tick stand-still request (I6, priority 8000, first in the tick) go in at `Walker.INPUT_PRIORITY + 1`.
+- The band is usually out of view from the depot: the planner treats unseen columns as untouched ground of `groundColor` (sampled under the bot); the editor re-reads every column live.
 
 ### Config
 

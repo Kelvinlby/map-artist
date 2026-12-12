@@ -74,6 +74,7 @@ final class BuildPhase {
 		BuildContext ctx = r.ctx();
 		r.clearTrip();
 		r.remainingDemand = planner.demand(trip.index(), trips.size() - trip.index());
+		groundColor(r, planner);
 		r.req = planner.requirements(trip, ctx.world);
 		List<Integer> recycle = switch (rec.task.settings.recycle) {
 			case NONE -> List.of();
@@ -155,6 +156,13 @@ final class BuildPhase {
 		Cell cell = r.record.task.cell();
 		double dx = cell.blockX(load.approachPx()) - Game.x(), dz = cell.blockZ(load.approachPy()) - Game.z();
 		return 2 * Math.sqrt(dx * dx + dz * dz) + 2 * load.edits().size();
+	}
+
+	/** Tells the planner the untouched ground's color, read under the bot (it stands on the ground at the depot). */
+	private static void groundColor(Run r, BuildPlanner planner) {
+		var cell = r.record.task.cell();
+		var s = r.ctx().world.at(cell.pixelX((int) Math.floor(Game.x())), cell.pixelY((int) Math.floor(Game.z())));
+		if (s != null && s.level() == BuildPlanner.GROUND && s.color() > 0) planner.groundColor(s.color());
 	}
 
 	// ------------------------------------------------------------------ RESTOCK
