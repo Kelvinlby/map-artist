@@ -87,7 +87,6 @@ function Shell({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
         </button>
         <div className="sidebar-foot">
           <div className="who">
-            <span className="avatar">{me.username.slice(0, 1)}</span>
             <div className="grow" style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{me.username}</div>
               <div className="tiny faint">{admin ? 'Administrator' : 'Member'}</div>
