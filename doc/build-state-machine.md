@@ -80,7 +80,7 @@ The machine runs on `ClientBotTick`, which ZenithProxy only posts while **no pla
 | offhand | totem. ZenithProxy `AutoTotem` (priority 13000) keeps it filled from the inventory if a spare is carried |
 | hotbar 0–2 | the kit: pickaxe (required), shovel, axe. Each block is mined with whichever mines it fastest (dirt, grass, clay: shovel; planks, logs, mushroom blocks: axe), never with a tool at `toolReserve` |
 | hotbar 3 | one extra tool if `settings.tools` lists one (shears, a hoe...; §8) |
-| chest armor | the elytra (agent config `engine.elytraBounce`, on by default): taken from `dumpChest` at `EQUIP` and worn, so it takes no slot. With a chestplate carried it stays in a main slot instead (one fewer for blocks), goes on for each bounce and off after, and ZenithProxy's `AutoArmor` is paused while it is worn (it would put the chestplate back on mid-bounce). Protected like the tools (I7) and returned to `dumpChest` at `RESTORE` |
+| chest armor | the elytra (agent config `engine.elytraBounce`, on by default), worn for the whole task, so it takes no slot. An elytra the bot already wears is kept (and stays on after the task). Otherwise `EQUIP` takes the best one from `dumpChest`; a chestplate the bot wears goes into `dumpChest` first (recorded as `record.chestplate`) and is worn again at `RESTORE`, where the dump's elytra goes back. Protected like the tools (I7). ZenithProxy's `AutoArmor` is off for the task (it would swap a chestplate in over the elytra) |
 | (optional) 2 slots | shulker boxes used as palettes (`settings.shulkers = 2`, recommended, §8) |
 | hotbar 7 | food, one stack |
 | hotbar 8 | **the map** (the task's `map_id`) |
@@ -157,7 +157,7 @@ stateDiagram-v2
 |---|---|---|
 | `VALIDATE` | checks the input (§1); checks the stations are outside the sampled area; checks the bot is online in the overworld | `PREPARE`, or `FAILED(reason)` |
 | `PREPARE.LOCK_CONTROL` | turns ControlLock on. A controller already connected is moved to spectator (`ServerSession.transferToSpectator()`; a client older than 1.20.6 cannot be transferred and is disconnected with a message) | when no controller is left |
-| `PREPARE.GUARD_MODULES` | saves and changes ZenithProxy modules for the task: `AutoMend` off (it would move the pickaxe into the offhand and take the totem's place); `AutoEat` on with `hungerThreshold = 6` as an emergency net only (the machine eats on its own schedule, §6.3); `AutoTotem` on; `AutoRespawn` on; **`AntiAFK` off** for the whole task, together with every other module that moves, looks, swings or switches items on its own (`SpawnPatrol`...): no anti-AFK action may run while the bot works. It is switched back on only while the task is `PAUSED` and idle (2b2t's AFK kick), and off again on resume | |
+| `PREPARE.GUARD_MODULES` | saves and changes ZenithProxy modules for the task: `AutoMend` off (it would move the pickaxe into the offhand and take the totem's place); `AutoEat` on with `hungerThreshold = 6` as an emergency net only (the machine eats on its own schedule, §6.3); `AutoTotem` on; `AutoRespawn` on; `AutoArmor` off (the elytra stays worn, §3); **`AntiAFK` off** for the whole task, together with every other module that moves, looks, swings or switches items on its own (`SpawnPatrol`...): no anti-AFK action may run while the bot works. It is switched back on only while the task is `PAUSED` and idle (2b2t's AFK kick), and off again on resume | |
 | `PREPARE.DUMP_INVENTORY` | walks to `dumpChest` and deposits everything not part of the layout (§3). Records what it deposited (for `RESTORE`) | dump chest full → `FAILED` |
 | `PREPARE.EQUIP` | from `dumpChest`: the pickaxe, shovel and axe with the most durability (and the extra tool), a totem into the offhand. From `foodChest`: one stack of food | no pickaxe or totem → `PAUSED(supply)`; no shovel or axe → a warning, the task runs without it |
 | `PREPARE.FETCH_MAP` | one `minecraft:map` from its restock chest into hotbar 8 | out → `PAUSED(supply: map)` |
@@ -361,7 +361,7 @@ Safe points:
 | **Tool critical** | `durability ≤ toolReserve` during `EDIT` | `DUE_NOW` | stop mining. Mending: xp bath. Otherwise: swap. Then return to the same column |
 | **Tool missing** | no pickaxe in hotbar 0 (broke, dropped) | `DUE_NOW` | fetch one from `dumpChest` |
 | **Shovel or axe low or missing** | the same look-ahead test, or not in its slot | `DUE_AT_DEPOT` | with the pickaxe's service: mend or swap. None in `dumpChest`, or only worn ones: a warning, and no retry for 10 min. Never critical: the editor stops using a tool at `toolReserve` and mines with the next fastest |
-| **Elytra missing, to mend or worn out** | with `engine.elytraBounce`: no elytra worn or carried; a mending one (and an xp bath) below 150 durability; any below `ElytraTravel.need(400)` (about two of the longest bounces) | `DUE_AT_DEPOT` | mending: the xp bath (the same visit as the tools). Still worn out, or not mending: back into `dumpChest` and the best one there taken. None usable there: a warning, no retry for 10 min, and the walks walk meanwhile |
+| **Elytra missing, to mend or worn out** | with `engine.elytraBounce`: no elytra worn (a carried one is put on, a chestplate parked as at `EQUIP`); a mending one (and an xp bath) below 150 durability; any below `ElytraTravel.need(400)` (about two of the longest bounces) | `DUE_AT_DEPOT` | mending: the xp bath (the same visit as the tools). Still worn out, or not mending: back into `dumpChest` and the best one there taken. None usable there: a warning, no retry for 10 min, and the walks walk meanwhile |
 | **XP bath gives nothing** | lever on, no durability gain for 5 s | — | turn the lever off. If a non-mending or spare tool is in `dumpChest`, swap; otherwise `PAUSED(xp bath empty)` |
 | **XP bath lever missing** | no lever at `xpBath` or the block above | — | warn; treat like an empty bath |
 | **Lever left on** | the lever at `xpBath` is `powered=true` while the bot is not mending (after an abort, a disconnect or a restart) | `DUE_NOW` when the bot is within reach, else `DUE_AT_DEPOT` | walk there and turn it off. Bottles thrown at an empty spot are wasted |
@@ -400,9 +400,9 @@ Safe points:
   1. Walk to `xpBath` (feet in that block). Find the lever: the block at `xpBath`, else the one above it. If neither is a lever, see §6.2.
   2. Select a tool. The XP goes to damaged equipped mending items, and the main hand counts; the offhand holds the totem, so only the held tool mends. One visit mends every damaged mending kit tool (pickaxe, shovel, axe) in turn, the lever left on between them.
   3. If the lever's state is `powered=false`, right-click it (`BlockPlacer.use`) and wait until the chunk cache shows `powered=true`. If it already reads `powered=true`, leave it: a second click would turn it off.
-  4. Stay until the tool is at full durability, or until 5 s pass with no gain; then the next tool. After the tools, a
-     damaged mending elytra: worn (put on for it if needed), with the food selected so every orb goes to it, until full
-     or 5 s without gain; taken off again only if a chestplate is carried.
+  4. Stay until the tool is at full durability, or until 5 s pass with no gain; then the next tool. After the tools, the
+     worn elytra if it is mending and damaged, with the food selected so every orb goes to it, until full or 5 s without
+     gain.
   5. **Turn the lever off** (right-click until `powered=false`) before leaving. This also applies when mending is cut short: any `EMERGENCY` that makes the bot leave the bath first turns the lever off if it is in reach, and otherwise records `leverOn` in `task.json` so the "lever left on" need (§6.2) turns it off later.
   Always mend to full: the trip to the bath costs more than the bath.
 * **Non-mending tool:** at `dumpChest`, put the worn tool back and take the one with the most durability. With `settings.spareTool = true` the bot carries one spare (1 slot fewer for blocks). It then swaps on the spot, and refetches at the next depot stop that passes `dumpChest`.
@@ -596,7 +596,7 @@ task works (`FETCH_MAP` through `CLEANUP`, never while paused or restoring), and
 
 * agent config `engine.elytraBounce` is on (default);
 * the bot stands on the ground at a whole-block height, out of water, no container open, food above 6 (a sprint needs it);
-* the kit's elytra has durability for the trip plus 10 (a glide wears about 1 a second);
+* the worn elytra has durability for the trip plus 10 (a glide wears about 1 a second);
 * the straight line to the goal has at least 32 blocks of runway: every column the bot's box crosses has a full plain
   floor block (friction and jump factor of stone, no fluid) at the start's floor height and three blocks of air above.
 
@@ -606,5 +606,6 @@ pitch 90) once what is left is about what it needs to stop: the rest of the air,
 friction. A bump, a drop off the floor or a stall parks it early. Wherever it stops, the walk goes on from there.
 
 Grim: the glide starts only on a jump edge in the air (ElytraB, ElytraF); the jump tick sprints, so its impulse is the
-one Grim predicts; no sprint is started in the air; the elytra goes on and off only while the bot stands still, not
-sprinting, with no keys held (MultiActionsC), one shift-click at a time (never cursor sequences).
+one Grim predicts; no sprint is started in the air. The elytra is worn the whole task, so a bounce clicks nothing; at
+`EQUIP`, `RESTORE` and a swap it goes on and off only while the bot stands still, not sprinting, with no keys held
+(MultiActionsC), one shift-click at a time (never cursor sequences).

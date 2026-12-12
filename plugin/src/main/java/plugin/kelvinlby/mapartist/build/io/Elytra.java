@@ -8,9 +8,10 @@ import com.zenith.util.RequestFuture;
 import org.geysermc.mcprotocollib.protocol.data.game.inventory.ShiftClickItemAction;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import plugin.kelvinlby.mapartist.build.Activity;
-import plugin.kelvinlby.mapartist.build.control.ModuleGuard;
 import plugin.kelvinlby.mapartist.interact.Hotbar;
 import plugin.kelvinlby.mapartist.navigate.Walker;
+
+import java.util.function.IntSupplier;
 
 import static com.zenith.Globals.BOT;
 import static com.zenith.Globals.CACHE;
@@ -18,9 +19,9 @@ import static com.zenith.Globals.INPUTS;
 import static com.zenith.Globals.INVENTORY;
 
 /**
- * The kit's elytra (build-state-machine.md §3): worn in the chest slot (player slot 6) or carried in a main inventory or
- * hotbar slot. While no chestplate is carried it simply stays worn; with one carried, it is put on for a bounce and taken
- * off after, and ZenithProxy's AutoArmor is paused meanwhile (it would put the chestplate back on mid-bounce).
+ * The kit's elytra (build-state-machine.md §3): worn in the chest slot (player slot 6) for the whole task, so it takes no
+ * inventory slot. A chestplate worn before the task waits in the dump chest meanwhile (ServiceLayer's EQUIP and RESTORE).
+ * It is carried only for a moment: taken from a chest, before it goes on, or after it came off to go back.
  */
 public final class Elytra {
 	public static final String ID = "minecraft:elytra";
@@ -46,6 +47,11 @@ public final class Elytra {
 
 	public static boolean worn() {
 		return is(Items.id(chest()));
+	}
+
+	/** Durability left on the worn elytra, -1 when none is worn. */
+	public static int wornDurability() {
+		return durability(chest());
 	}
 
 	/** The carried (not worn) elytra slot (9..44) with the most durability left, or -1. */
@@ -78,121 +84,80 @@ public final class Elytra {
 		return s != null && Items.mending(s);
 	}
 
-	/** A carried chestplate's slot (9..44), or -1. */
-	public static int chestplateSlot() {
-		for (int i = Inventory.MAIN_START; i < Inventory.OFFHAND; i++) {
-			String id = Inventory.item(i);
-			if (id != null && id.endsWith("_chestplate")) return i;
-		}
-		return -1;
-	}
-
 	/** A free main inventory slot (9..35), or -1. */
-	static int freeMainSlot() {
+	public static int freeMainSlot() {
 		for (int i = Inventory.MAIN_START; i <= Inventory.MAIN_END; i++) if (Inventory.stack(i) == null) return i;
 		return -1;
 	}
 
-	/** Puts the elytra on ({@code on}) or takes it off for the carried chestplate (when one is carried). */
-	public static Activity wear(boolean on) {
-		return new Wear(on, false);
+	/** The best carried elytra put on (the chest slot must be empty). */
+	public static Activity putOn() {
+		return new Click(Elytra::carriedSlot, "put the elytra on");
 	}
 
-	/** Takes the elytra off into the inventory whatever else is carried (to put it away); a carried chestplate goes on. */
-	public static Activity takeOff() {
-		return new Wear(false, true);
+	/** Whatever is in the chest slot shift-clicked into the inventory (a free slot needed). */
+	public static Activity clearChest() {
+		return new Click(() -> chest() == null ? -2 : CHEST, "take off the chest armor");
+	}
+
+	/** The armor in a carried slot put on the chest (the chest slot must be empty). */
+	public static Activity wear(IntSupplier slot) {
+		return new Click(slot, "put the chest armor on");
 	}
 
 	/**
-	 * One shift-click at a time in the player inventory (no screen open), each only after the bot has stood still with
-	 * no movement keys and no sprint for two ticks (Grim's MultiActionsC flags clicks while moving), each waited for in
-	 * the cache before the next.
-	 * <ul>
-	 *   <li>on: a chestplate (or anything else) in the chest slot goes to the inventory first, then the elytra is
-	 *       shift-clicked onto the chest; AutoArmor is paused first when a chestplate is carried.</li>
-	 *   <li>off: only with a chestplate carried (else the elytra stays worn): the elytra to the inventory, the chestplate
-	 *       onto the chest, AutoArmor back on. {@link #takeOff} takes it off in any case.</li>
-	 * </ul>
+	 * One shift-click in the player inventory (no screen open), sent only after the bot has stood still with no movement
+	 * keys and no sprint for two ticks (Grim's MultiActionsC flags clicks while moving), then waited for in the cache:
+	 * DONE once the clicked slot has changed. A slot of -2 means there is nothing to do (DONE), -1 that the item is
+	 * missing (FAILED).
 	 */
-	private static final class Wear implements Activity {
-		private final boolean on, force;
-		private int still, waited, clicks;
-		private String expect;
-		private String failure;
+	private static final class Click implements Activity {
+		private final IntSupplier slot;
+		private final String what;
+		private int still, waited, clicked = -1;
+		private String before, failure;
 
-		Wear(boolean on, boolean force) {
-			this.on = on;
-			this.force = force;
+		Click(IntSupplier slot, String what) {
+			this.slot = slot;
+			this.what = what;
 		}
 
 		@Override
 		public Status tick() {
-			standStill();
+			INPUTS.submit(InputRequest.builder().owner(this).input(Input.builder().build())
+				.yaw(BOT.getYaw()).pitch(BOT.getPitch()).priority(Walker.INPUT_PRIORITY + 1).build());
 			boolean moving = Math.hypot(BOT.getVelocity().getX(), BOT.getVelocity().getZ()) > 0.003 || BOT.isSprinting()
 				|| !BOT.isOnGround() || BOT.isFallFlying();
 			still = moving ? 0 : still + 1;
-			if (expect != null) {
-				// The last click's effect: the chest slot now holds what it should
-				if (expect.equals(String.valueOf(Items.id(chest())))) {
-					expect = null;
-				} else if (++waited > 40) {
-					return fail("the chest slot did not change");
-				} else {
-					return Status.RUNNING;
-				}
+			if (clicked >= 0) {
+				if (!String.valueOf(Items.id(Hotbar.stack(clicked))).equals(before)) return Status.DONE;
+				return ++waited > 40 ? fail("the slot did not change") : Status.RUNNING;
 			}
-			if (on) {
-				if (worn()) return Status.DONE;
-				if (chestplateSlot() >= 0 || (chest() != null && !worn())) ModuleGuard.autoArmor(false);
-				if (chest() != null) {
-					if (freeMainSlot() < 0) return fail("no free slot for the chestplate");
-					return click(CHEST, "null");
-				}
-				int slot = carriedSlot();
-				if (slot < 0) return fail("no elytra");
-				return click(slot, ID);
-			}
-			int plate = chestplateSlot();
-			if (worn()) {
-				if (plate < 0 && !force) return Status.DONE; // nothing to wear instead: the elytra stays on
-				if (freeMainSlot() < 0) return fail("no free slot for the elytra");
-				return click(CHEST, "null");
-			}
-			if (chest() == null && plate >= 0) return click(plate, Inventory.item(plate));
-			ModuleGuard.autoArmor(true);
-			return Status.DONE;
-		}
-
-		private Status click(int slot, String result) {
+			int s = slot.getAsInt();
+			if (s == -2) return Status.DONE;
+			if (s < 0) return fail("nothing to click");
+			if (s == CHEST && freeMainSlot() < 0) return fail("no free slot");
+			if (s != CHEST && chest() != null) return fail("the chest slot is taken");
 			if (still < 2 || INVENTORY.hasActiveRequest() || CACHE.getPlayerCache().getInventoryCache().getOpenContainerId() != 0)
 				return Status.RUNNING;
-			if (++clicks > 6) return fail("too many clicks");
 			RequestFuture f = INVENTORY.submit(InventoryActionRequest.builder().owner(this).priority(Walker.INVENTORY_PRIORITY)
-				.actions(new ShiftClick(slot, ShiftClickItemAction.LEFT_CLICK)).build());
+				.actions(new ShiftClick(s, ShiftClickItemAction.LEFT_CLICK)).build());
 			if (f == RequestFuture.rejected) return Status.RUNNING;
-			expect = result;
+			clicked = s;
+			before = String.valueOf(Items.id(Hotbar.stack(s)));
 			waited = 0;
 			return Status.RUNNING;
 		}
 
-		private void standStill() {
-			INPUTS.submit(InputRequest.builder().owner(this).input(Input.builder().build())
-				.yaw(BOT.getYaw()).pitch(BOT.getPitch()).priority(Walker.INPUT_PRIORITY + 1).build());
-		}
-
 		private Status fail(String why) {
-			failure = (on ? "put the elytra on: " : "take the elytra off: ") + why;
-			if (!worn()) ModuleGuard.autoArmor(true);
+			failure = what + ": " + why;
 			return Status.FAILED;
 		}
 
 		@Override public String failure() { return failure; }
 
-		@Override public boolean atSafePoint() { return expect == null; }
+		@Override public boolean atSafePoint() { return clicked < 0; }
 
-		@Override
-		public void abort() {
-			if (!worn()) ModuleGuard.autoArmor(true);
-		}
+		@Override public void abort() {}
 	}
 }

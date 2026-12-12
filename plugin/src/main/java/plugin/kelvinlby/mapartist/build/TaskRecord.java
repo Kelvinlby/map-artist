@@ -29,6 +29,13 @@ public class TaskRecord {
 	public boolean controlLocked;
 	/** Items deposited at DUMP_INVENTORY, to take back at RESTORE. */
 	public List<ItemCount> originalItems = new ArrayList<>();
+	/**
+	 * The chestplate the bot wore before the task (item id), put into the dump chest so the elytra can stay on: worn
+	 * again at RESTORE. Null when none.
+	 */
+	public String chestplate;
+	/** The worn elytra came from the dump chest (it goes back there at RESTORE); false keeps an elytra of the bot's own on. */
+	public boolean elytraFromDump;
 	/** The xp bath lever may have been left on (§6.4). */
 	public boolean leverOn;
 	/**

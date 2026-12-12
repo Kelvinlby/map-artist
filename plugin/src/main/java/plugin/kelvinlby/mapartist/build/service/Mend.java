@@ -15,9 +15,8 @@ import java.util.Map;
  * Mending at the xp bath (build-state-machine.md §6.4): feet in {@code xpBath}, lever at {@code xpBath} or the block
  * above, lever switched on only if it reads off; then each damaged mending kit tool (pickaxe, shovel, axe) is held in
  * turn - mending only repairs the held item (the offhand keeps the totem) - until it is full or 5 s pass without gain;
- * then a damaged mending elytra: worn (put on for it if needed) with the food selected, so every orb goes to it, until
- * full or 5 s pass without gain, and taken off again if a chestplate is carried; the lever ALWAYS switched off before
- * leaving. {@code record.leverOn} is set before the first
+ * then the worn elytra if it is mending and damaged, with the food selected so every orb goes to it, until full or 5 s
+ * pass without gain; the lever ALWAYS switched off before leaving. {@code record.leverOn} is set before the first
  * click and cleared once the lever reads off. Finishes DONE after the lever is off; {@link #gained()} and
  * {@link #leverMissing()} tell the caller whether the bath worked (else it swaps the tool).
  * <p>
@@ -26,7 +25,7 @@ import java.util.Map;
 public final class Mend implements Activity {
 	private static final long NO_GAIN_MILLIS = 5_000;
 
-	private enum Phase { WALK, FIND, NEXT, SELECT, ON, MEND, E_WEAR, E_ON, E_MEND, E_OFF, OFF, DONE }
+	private enum Phase { WALK, FIND, NEXT, SELECT, ON, MEND, E_ON, E_MEND, E_OFF, OFF, DONE }
 
 	private final BuildContext ctx;
 	private final ServiceLayer service;
@@ -41,7 +40,6 @@ public final class Mend implements Activity {
 	/** Per tool held here: durability when it was first selected, and the best seen. */
 	private final Map<Tool, int[]> seen = new EnumMap<>(Tool.class);
 	private long lastGain;
-	private Activity wear;
 	private int elytraStart = -1, elytraBest = -1;
 	private boolean leverMissing;
 	private String failure;
@@ -188,20 +186,6 @@ public final class Mend implements Activity {
 				if (d < 0 || (max > 0 && d >= max) || System.currentTimeMillis() - lastGain >= NO_GAIN_MILLIS) phase = Phase.NEXT;
 				return Status.RUNNING;
 			}
-			case E_WEAR -> {
-				if (wear == null) wear = Elytra.wear(true);
-				Status s = wear.tick();
-				if (s == Status.RUNNING) return s;
-				wear = null;
-				if (s == Status.FAILED) {
-					ctx.reporter.warn("xp bath: could not put the elytra on", null);
-					toggle.reset();
-					phase = Phase.OFF;
-					return Status.RUNNING;
-				}
-				phase = Phase.E_ON;
-				return Status.RUNNING;
-			}
 			case E_ON -> {
 				Hands.still(this);
 				if (!Hands.select(this, Hands.FOOD)) return Status.RUNNING;
@@ -240,7 +224,6 @@ public final class Mend implements Activity {
 				return Status.RUNNING;
 			}
 			case E_OFF -> {
-				// lever first (no orb wasted on nothing), then the elytra off if a chestplate is carried
 				int r = toggle.to(false);
 				if (r == 0) return Status.RUNNING;
 				service.mending = false;
@@ -249,10 +232,6 @@ public final class Mend implements Activity {
 					return Status.FAILED;
 				}
 				setLeverOn(false);
-				if (wear == null) wear = Elytra.wear(false);
-				Status s = wear.tick();
-				if (s == Status.RUNNING) return s;
-				wear = null;
 				phase = Phase.DONE;
 				return Status.DONE;
 			}
@@ -278,10 +257,10 @@ public final class Mend implements Activity {
 	/** After the tools: the elytra if it is mending and damaged (and this visit mends), else the lever off. */
 	private Phase afterTools() {
 		if (!mend) return Phase.OFF;
-		var st = Elytra.kit();
-		if (st == null || !Elytra.kitMending()) return Phase.OFF;
+		var st = Elytra.chest();
+		if (!Elytra.worn() || !Elytra.kitMending()) return Phase.OFF;
 		int max = plugin.kelvinlby.mapartist.build.io.Items.maxDamage(st);
-		return max > 0 && Elytra.kitDurability() < max ? Phase.E_WEAR : Phase.OFF;
+		return max > 0 && Elytra.wornDurability() < max ? Phase.E_ON : Phase.OFF;
 	}
 
 	private void setLeverOn(boolean on) {
@@ -297,7 +276,6 @@ public final class Mend implements Activity {
 	@Override
 	public void abort() {
 		if (walk != null) walk.abort();
-		if (wear != null) wear.abort();
 		service.mending = false;
 		if (lever != null && ctx.record.leverOn) {
 			// One click if it reads on and is in reach; leverOn stays set until the lever is seen off
