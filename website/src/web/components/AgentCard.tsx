@@ -219,12 +219,16 @@ function WorldView({ agent: a, colors, blueprint }: { agent: LiveAgent; colors: 
     g.fillStyle = col.lane;
     g.fillRect(X(0), Z(36), S, 156 * S);
     // the map as it stands
+    // scaled here to whole device pixels and drawn 1:1, so every map row and column shows (see upscale)
     const img = cellImage(colors, blueprint, col.junk);
     if (img) {
-      const off = new OffscreenCanvas(128, 128);
-      off.getContext('2d')!.putImageData(img, 0, 0);
-      g.imageSmoothingEnabled = false;
-      g.drawImage(off, X(-64), Z(-64), 128 * S, 128 * S);
+      const dx = Math.round(X(-64) * dpr), dy = Math.round(Z(-64) * dpr);
+      const dw = Math.round(X(64) * dpr) - dx, dh = Math.round(Z(64) * dpr) - dy;
+      const off = new OffscreenCanvas(dw, dh);
+      off.getContext('2d')!.putImageData(upscale(img, dw, dh), 0, 0);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.drawImage(off, dx, dy);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     g.strokeStyle = col.edge;
     g.lineWidth = 1;
@@ -357,8 +361,33 @@ function BotLayer({ agent: a, width, height, accent, dark }: { agent: LiveAgent;
   return <canvas ref={ref} style={{ position: 'absolute', inset: 0, width, height, pointerEvents: 'none' }} />;
 }
 
+/**
+ * A 128x128 map image scaled by nearest neighbour to w x h device pixels: device column d shows map column
+ * floor(d * 128 / w). The browser's own scaling (CSS image-rendering: pixelated, drawImage without smoothing) at a
+ * fractional ratio such as 1.25 DPR samples some device pixels exactly on a map pixel's edge and picks either side
+ * column by column, so a map row looked a device pixel short in one view and not in the other.
+ */
+function upscale(src: ImageData, w: number, h: number): ImageData {
+  const out = new ImageData(w, h);
+  const s = new Uint32Array(src.data.buffer);
+  const o = new Uint32Array(out.data.buffer);
+  const cols = new Int32Array(w);
+  for (let x = 0; x < w; x++) cols[x] = Math.floor((x * 128) / w);
+  for (let y = 0; y < h; y++) {
+    const row = Math.floor((y * 128) / h) * 128;
+    for (let x = 0; x < w; x++) o[y * w + x] = s[row + cols[x]!]!;
+  }
+  return out;
+}
+
+/** The map preview's canvas size in device pixels: its CSS box less the 1 px border on each side. */
+function mapDevicePx(): number {
+  return Math.round((MAP_PX - 2) * (window.devicePixelRatio || 1));
+}
+
 function MapView({ colors, blueprint }: { colors: Uint8Array | null; blueprint: Uint8Array | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const px = mapDevicePx();
   useEffect(() => {
     const g = ref.current?.getContext('2d');
     if (!g) return;
@@ -372,8 +401,7 @@ function MapView({ colors, blueprint }: { colors: Uint8Array | null; blueprint: 
         img.data.set([RGBA[v * 4]!, RGBA[v * 4 + 1]!, RGBA[v * 4 + 2]!, 255], i * 4);
       }
     }
-    g.clearRect(0, 0, 128, 128);
-    g.putImageData(img, 0, 0);
-  }, [colors, blueprint]);
-  return <canvas ref={ref} width={128} height={128} className="map-canvas" style={{ width: MAP_PX, height: MAP_PX }} />;
+    g.putImageData(upscale(img, px, px), 0, 0);
+  }, [colors, blueprint, px]);
+  return <canvas ref={ref} width={px} height={px} className="map-canvas" style={{ width: MAP_PX, height: MAP_PX }} />;
 }
