@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BUILDABLE_COLORS, MAX_COLORS_PER_MAP, packedToRgb, packedRgbaTable } from '../../shared/map-colors.ts';
+import { BUILDABLE_COLORS, COLOR_BY_ID, MAX_COLORS_PER_MAP, packedToRgb, packedRgbaTable } from '../../shared/map-colors.ts';
 import { LIMITS } from '../../shared/website-api.ts';
 import { api, errorText, toBase64 } from '../api.ts';
 import type { ConvertOptions, Dither, Metric } from '../convert/convert.ts';
@@ -39,7 +39,6 @@ export function ConvertPage({ onSubmitted }: { onSubmitted: () => void }) {
   const [metric, setMetric] = useState<Metric>('lab');
   const [maxColors, setMaxColors] = useState(MAX_COLORS_PER_MAP);
   const [enabled, setEnabled] = useState<Set<number>>(() => new Set(BUILDABLE_COLORS.map((c) => c.id)));
-  const [blocks, setBlocks] = useState<Record<number, string>>(() => Object.fromEntries(BUILDABLE_COLORS.map((c) => [c.id, c.blocks[0]!])));
   const [result, setResult] = useState<Result | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -157,7 +156,8 @@ export function ConvertPage({ onSubmitted }: { onSubmitted: () => void }) {
     setSubmitting(true);
     try {
       const palette: Record<string, string> = {};
-      for (const id of totals.keys()) palette[String(id)] = `minecraft:${blocks[id]}`;
+      // only colors matter; the server API still takes a palette, so send each color's default block
+      for (const id of totals.keys()) palette[String(id)] = `minecraft:${COLOR_BY_ID.get(id)!.blocks[0]}`;
       await api.addProject({ name: name.trim() || 'Untitled', gridW: result.gridW, gridH: result.gridH, palette, maps: result.maps.map(toBase64) });
       toast('Added to the queue');
       onSubmitted();
@@ -220,8 +220,9 @@ export function ConvertPage({ onSubmitted }: { onSubmitted: () => void }) {
                 {(['cover', 'contain', 'stretch'] as Fit[]).map((f) => <button key={f} className={fit === f ? 'on' : ''} onClick={() => setFit(f)}>{f[0]!.toUpperCase() + f.slice(1)}</button>)}
               </div>
             </div>
-            <label className="field">Background <span className="hint">Fills transparent and letterboxed areas</span>
-              <input type="color" value={background} onChange={(e) => setBackground(e.target.value)} style={{ width: 60, height: 30, border: 0, background: 'none' }} />
+            <label className="field-inline" title="Fills transparent and letterboxed areas">
+              Background
+              <input type="color" value={background} onChange={(e) => setBackground(e.target.value)} />
             </label>
           </div>
           <div className="card card-pad stack">
@@ -274,7 +275,7 @@ export function ConvertPage({ onSubmitted }: { onSubmitted: () => void }) {
           </div>
           <div className="card">
             <div className="card-head">
-              <h3>Colors and blocks</h3>
+              <h3>Colors</h3>
               <div className="row" style={{ gap: 6 }}>
                 <span className="faint small">{enabled.size} of {BUILDABLE_COLORS.length} on</span>
                 <button className="btn sm" onClick={() => setEnabled(new Set(BUILDABLE_COLORS.map((c) => c.id)))}>All</button>
@@ -289,20 +290,15 @@ export function ConvertPage({ onSubmitted }: { onSubmitted: () => void }) {
                     <span className="swatch" title={c.name}>
                       {[2, 1, 0].map((s) => { const rgb = packedToRgb(c.id * 4 + s)!; return <span key={s} style={{ background: `rgb(${rgb.join(',')})` }} />; })}
                     </span>
-                    <div className="grow" style={{ minWidth: 0 }}>
-                      <div className="swatch-name">{c.name.toLowerCase().replace(/_/g, ' ')}</div>
-                      <select className="select" value={blocks[c.id]} onChange={(e) => setBlocks({ ...blocks, [c.id]: e.target.value })} aria-label={`Block for ${c.name}`}>
-                        {c.blocks.map((b) => <option key={b} value={b}>{b.replace(/_/g, ' ')}</option>)}
-                      </select>
-                    </div>
-                    <span className="count" title="Blocks needed">{totals.get(c.id)?.toLocaleString() ?? ''}</span>
+                    <span className="swatch-name grow">{c.name.toLowerCase().replace(/_/g, ' ')}</span>
+                    <span className="count" title="Pixels of this color">{totals.get(c.id)?.toLocaleString() ?? ''}</span>
                   </div>
                 ))}
               </div>
               {totals.size > 0 && (
                 <p className="faint small" style={{ margin: '12px 0 0' }}>
-                  Counts are blocks in the finished art ({[...totals.values()].reduce((a, b) => a + b, 0).toLocaleString()} in all,
-                  about {Math.ceil([...totals.values()].reduce((a, b) => a + Math.ceil(b / 64), 0))} stacks). Filler for the staircase comes on top.
+                  Counts are pixels per color ({[...totals.values()].reduce((a, b) => a + b, 0).toLocaleString()} in all,
+                  about {Math.ceil([...totals.values()].reduce((a, b) => a + Math.ceil(b / 64), 0))} stacks of blocks). Filler for the staircase comes on top.
                 </p>
               )}
             </div>

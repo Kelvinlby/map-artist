@@ -69,7 +69,7 @@ function Shell({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand"><BrandMark /> MapArtist</div>
+        <div className="brand"><BrandMark /> Map Artist</div>
         <div className="nav-section">Build</div>
         {nav.map((n) => (
           <button key={n.r} className={`nav-item ${page === n.r ? 'active' : ''}`} onClick={() => go(n.r)}>
@@ -147,7 +147,7 @@ function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
     <div className="login-wrap">
       <div className="corner"><ThemeSwitch /></div>
       <div className="card login">
-        <div className="brand"><BrandMark /> MapArtist</div>
+        <div className="brand"><BrandMark /> Map Artist</div>
         <form className="stack" onSubmit={submit}>
           <label className="field">
             Username

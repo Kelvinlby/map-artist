@@ -150,6 +150,8 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .btn.block { width: 100%; height: 40px; }
 
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
+.field-inline { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 500; }
+.field-inline input[type='color'] { width: 44px; height: 26px; padding: 0; border: 1px solid var(--border-strong); border-radius: 6px; background: none; cursor: pointer; }
 .field .hint { font-weight: 400; color: var(--text-3); font-size: 12px; }
 .input, .select {
   height: 36px; padding: 0 11px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong);
@@ -289,12 +291,11 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   repeating-conic-gradient(var(--surface-2) 0 25%, var(--surface) 0 50%) 0 0 / 16px 16px; border-radius: 10px; border: 1px solid var(--border); overflow: auto; }
 .preview-wrap canvas { display: block; image-rendering: pixelated; margin: 0 auto; max-width: 100%; }
 .compare { position: absolute; inset: 0; pointer-events: none; }
-.palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; max-height: 460px; overflow: auto; padding-right: 4px; }
+.palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px; max-height: 460px; overflow: auto; padding-right: 4px; }
 .swatch-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
 .swatch-row.off { opacity: 0.45; }
 .swatch { width: 22px; height: 22px; border-radius: 5px; flex: none; display: grid; grid-template-rows: repeat(3, 1fr); overflow: hidden; border: 1px solid rgba(0, 0, 0, 0.15); }
-.swatch-row .select { height: 28px; font-size: 12px; padding: 0 6px; }
-.swatch-name { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.swatch-name { font-size: 12px; font-weight: 500; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .count { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 .spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.7s linear infinite; display: inline-block; }
