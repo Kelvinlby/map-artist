@@ -364,7 +364,9 @@ public final class BuildMachine implements TaskRunner {
 			}
 		}
 		Paused paused = rec.state == State.PAUSED ? new Paused(Redact.text(rec.pausedReason), rec.pausedItem) : null;
-		return new TaskStatus(rec.task.taskId, stateName(rec.state), rec.tripIndex, trips, rec.loadIndex,
+		// status.task.trip is 1-based once the build loop started (protocol), 0 before
+		int trip = trips > 0 && rec.state.ordinal() >= State.NEXT_TRIP.ordinal() ? Math.min(trips, rec.tripIndex + 1) : 0;
+		return new TaskStatus(rec.task.taskId, stateName(rec.state), trip, trips, rec.loadIndex,
 			r.loads == null ? 0 : r.loads.size(), rec.holdRow, verified, rec.defects.size(), rec.mapId, paused,
 			Math.round(rec.counters.metersWalked));
 	}
