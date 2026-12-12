@@ -12,10 +12,13 @@
     "start": "tsx src/server/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"src/**/*.test.ts\"",
-    "mock-agent": "tsx scripts/mock-agent.ts"
+    "mock-agent": "tsx scripts/mock-agent.ts",
+    "user": "tsx scripts/user.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.0",
     "hono": "^5.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

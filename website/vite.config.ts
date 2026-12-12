@@ -12,8 +12,11 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // the server checks the Origin of state-changing requests: changeOrigin keeps the browser's Origin header as is,
+    // so set ORIGIN=http://localhost:5173 for `npm run dev:server` while using the dev UI
     proxy: {
       '/api': `http://127.0.0.1:${process.env.PORT ?? 8787}`,
+      '/theme.css': `http://127.0.0.1:${process.env.PORT ?? 8787}`,
     },
   },
 });

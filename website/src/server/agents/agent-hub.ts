@@ -5,7 +5,7 @@
 
 import type { AgentSettings, BuildTask, TaskEvent, TaskStatus } from '../../shared/agent-protocol.ts';
 import type { AgentView, NewAgent } from '../../shared/website-api.ts';
-import type { Store } from '../store.ts';
+import type { AgentCell, Store } from '../store.ts';
 import { AgentClient } from './agent-client.ts';
 
 /** A task event from one agent. */
@@ -29,12 +29,38 @@ export class AgentHub {
     this.clients.clear();
   }
 
-  list(): AgentView[] {
-    return [...this.clients.values()].map((c) => c.view());
+  /** Every agent. Agent URLs are internal network details: only admins (withUrls) see them. */
+  list(withUrls = true): AgentView[] {
+    return [...this.clients.values()].map((c) => {
+      const v = c.view();
+      return withUrls ? v : { ...v, url: null };
+    });
+  }
+
+  ids(): number[] {
+    return [...this.clients.keys()];
+  }
+
+  /** The stored home cell of an agent. */
+  cell(id: number): AgentCell | null {
+    return this.clients.get(id)?.record.cell ?? null;
+  }
+
+  setCell(id: number, cell: AgentCell | null): boolean {
+    const client = this.clients.get(id);
+    if (!client || !this.store.setAgentCell(id, cell)) return false;
+    client.record.cell = cell;
+    return true;
+  }
+
+  /** The held map of the agent's task, or null. Throws when the agent cannot be reached. */
+  async getTaskMap(id: number): Promise<{ mapId: number; colors: string } | null> {
+    const client = this.clients.get(id);
+    return client ? client.getTaskMap() : null;
   }
 
   add(agent: NewAgent): AgentView {
-    const client = new AgentClient(this.store.addAgent(agent));
+    const client = new AgentClient(this.store.addAgent({ name: agent.name, url: agent.url, token: agent.token, cell: agent.cell ?? null }));
     this.connect(client);
     return client.view();
   }

@@ -189,3 +189,10 @@ export interface TaskEvent {
 
 /** Event names sent on GET /v1/events. */
 export type AgentEventName = 'status' | 'settings' | 'task';
+
+/** GET /v1/task/map: the current task's map colors. 404 while there is none. */
+export interface TaskMap {
+  mapId: number;
+  /** Base64 of 16384 packed color bytes, indexed x + 128 * y; 0 where nothing is drawn yet. */
+  colors: string;
+}

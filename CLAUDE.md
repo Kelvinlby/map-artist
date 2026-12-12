@@ -30,7 +30,7 @@ doc/        research notes on Minecraft map mechanics (MC 26.3) and designs (bui
 - The website connects to each agent over HTTP with `Authorization: Bearer <token>`. Agents on other machines bind to a reachable address behind a firewall, VPN or SSH tunnel.
 - Protocol version 1, routes under `/v1/`: `GET info`, `GET status`, `GET/PUT settings`, `GET events` (Server-Sent Events: `settings` on change, `status` every second).
 - `protocol` in `/v1/info` is the major version; an incompatible change bumps it and the URL prefix. Adding fields or routes is compatible. The website refuses agents with another version.
-- Task routes: `PUT /v1/task` (a `BuildTask`; `409` while one runs, `503` until the build machine is loaded), `DELETE /v1/task` (cancel), `POST /v1/task/release-control`; `status.task`, `status.inventory` and `event: task` report progress. The website reaches them through `AgentHub.putTask/cancelTask/releaseControl` and `/api/agents/:id/task`.
+- Task routes: `PUT /v1/task` (a `BuildTask`; `409` while one runs, `503` until the build machine is loaded), `DELETE /v1/task` (cancel), `POST /v1/task/release-control`, `GET /v1/task/map` (the held map's colors, for live previews; `404` while none); `status.task`, `status.inventory` and `event: task` report progress. The website reaches them through `AgentHub.putTask/cancelTask/releaseControl/getTaskMap` and `/api/agents/:id/task`.
 
 ## Plugin (plugin/)
 
@@ -104,20 +104,29 @@ src/main/java/plugin/kelvinlby/mapartist/
 ```
 src/shared/        types used by server and browser; agent-protocol.ts mirrors the protocol spec
 src/server/        Node server (Hono), run with tsx
-  main.ts          entry: store, agent hub, /api, static UI
+  main.ts          entry: store, agent hub, auth, dispatcher, live tracker, /api, /theme.css, static UI
   store.ts         SQLite via node:sqlite; schema changes are appended to MIGRATIONS, never edited
-  api.ts           /api routes for the UI
+  api.ts           /api routes for the UI (role checks per route); http.ts security headers, CSRF (Origin), JSON
+  auth/            sessions (hashed tokens, cookie), scrypt passwords, passkeys (@simplewebauthn/server), throttling
+  queue/           dispatcher.ts (projects/tasks queue, FIFO + admin order, leases), platform.ts (BuildTask from a home cell)
+  live.ts          per-agent walked distance, trail and map colors for the visualizer (SSE /api/live)
   agents/          agent-client.ts (one agent's link: info check, SSE follow, reconnect with backoff, 10 s silence watchdog), agent-hub.ts (all agents), sse.ts
-src/web/           browser UI (React, bundled by Vite into dist/web)
+src/web/           browser UI (React, bundled by Vite into dist/web): pages/, components/AgentCard (visualizer), convert/ (image to map art, Web Worker)
 scripts/mock-agent.ts   fake agent implementing the protocol, for development without Minecraft
+scripts/user.ts         user management from the shell (first admin: `npm run user -- add <name> --admin`)
 ```
 
-- `npm run dev:server` + `npm run dev:web` for development; `npm run build && npm start` to run. Env: `HOST` (127.0.0.1), `PORT` (8787), `DATA_DIR` (./data).
+- `npm run dev:server` + `npm run dev:web` for development (set `ORIGIN=http://localhost:5173` for the server); `npm run build && npm start` to run. Env: `HOST` (127.0.0.1), `PORT` (8787), `DATA_DIR` (./data), `ORIGIN` (http://localhost:PORT; CSRF and passkey RP id), `ACCENT_COLOR` (UI accent, server-side only), `TRUST_PROXY`, `INSECURE_COOKIES`.
 - TypeScript only checks (`tsc --noEmit`); tsx runs the server, Vite builds the UI. Relative imports keep their `.ts`/`.tsx` extension, and only erasable syntax is allowed (no enums, namespaces or parameter properties).
-- Agent tokens are stored in SQLite and never sent to the browser. The UI has no login yet: keep the website on localhost.
-- The website talks to agents only through `AgentHub`. The scheduler (below) goes in `src/server/scheduler/` and uses the hub.
+- Security: every route but sign-in and the theme needs a session; admin routes check the role on the server. Members submit projects and withdraw their own unstarted ones; admins manage users, agents and the queue order. Agent tokens never reach a browser; agent URLs only reach admins. The CSP forbids inline scripts: keep the UI a static bundle. New routes need tests in `src/server/api.test.ts`.
+- The website talks to agents only through `AgentHub`. The dispatcher (`src/server/queue/`) uses the hub.
 
-## Scheduling (planned, website)
+## Scheduling (website)
+
+Implemented now: a FIFO queue of projects (admins reorder), one task per map, handed to each idle agent that has a home
+platform (cell `a, b`, floor Y), with leases (requeue after 2 minutes unreachable or when the agent loses the task).
+Not yet: cost estimates, longest-processing-time balancing, supply tasks. The plan below still holds.
+
 
 Goal: share a map-art build across all online agents in parallel and finish the whole queue as early as possible (minimise the makespan, not the time of any single task).
 

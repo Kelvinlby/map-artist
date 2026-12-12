@@ -10,6 +10,7 @@ import {
   type AgentStatus,
   type BuildTask,
   type TaskEvent,
+  type TaskMap,
   type TaskStatus,
 } from '../../shared/agent-protocol.ts';
 import type { AgentView, LinkState, TaskEventRecord } from '../../shared/website-api.ts';
@@ -69,6 +70,7 @@ export class AgentClient {
       status: this.status,
       settings: this.settings,
       taskEvents: [...this.taskEvents],
+      cell: this.record.cell ? { ...this.record.cell } : null,
     };
   }
 
@@ -88,6 +90,16 @@ export class AgentClient {
   /** DELETE /v1/task: cancel the current task (no-op when there is none). */
   async cancelTask(): Promise<void> {
     await this.request<void>('/v1/task', { method: 'DELETE' });
+  }
+
+  /** GET /v1/task/map: the held map's colors, or null when the agent has none (404, or an agent without the route). */
+  async getTaskMap(): Promise<TaskMap | null> {
+    try {
+      return await this.request<TaskMap>('/v1/task/map');
+    } catch (e) {
+      if (e instanceof AgentHttpError && (e.status === 404 || e.status === 503)) return null;
+      throw e;
+    }
   }
 
   /** POST /v1/task/release-control: let a player take over; the task pauses until control is locked again. */

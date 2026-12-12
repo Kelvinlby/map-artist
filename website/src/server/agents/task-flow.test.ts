@@ -10,17 +10,16 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { TaskEvent, TaskStatus } from '../../shared/agent-protocol.ts';
 import type { AgentView } from '../../shared/website-api.ts';
-import { createApi } from '../api.ts';
-import { Store } from '../store.ts';
-import { AgentHub } from './agent-hub.ts';
+import { testApp } from '../test-app.ts';
+import type { AgentHub } from './agent-hub.ts';
 import { sampleTask } from './test-fixtures.ts';
 
 const MOCK = path.resolve(import.meta.dirname, '../../../scripts/mock-agent.ts');
 
 let mock: ChildProcess;
-let store: Store;
+let app: ReturnType<typeof testApp>;
 let hub: AgentHub;
-let api: ReturnType<typeof createApi>;
+let admin: ReturnType<ReturnType<typeof testApp>['client']>;
 let agentId: number;
 const events: TaskEvent[] = [];
 
@@ -31,19 +30,20 @@ before(async () => {
   const [line] = (await once(mock.stdout!, 'data')) as [Buffer];
   const url = /on (http:\/\/\S+)/.exec(line.toString())?.[1];
   assert.ok(url, `mock agent did not print its URL: ${line}`);
-  store = new Store(':memory:');
-  hub = new AgentHub(store);
+  app = testApp();
+  hub = app.hub;
   hub.start();
   hub.onTaskEvent((_, e) => events.push(e));
-  api = createApi(hub);
+  await app.addUser('admin', 'correct horse battery', 'admin');
+  admin = app.client();
+  await admin.login('admin', 'correct horse battery');
   const res = await call('POST', '/agents', { name: 'mock', url, token: 't' });
   agentId = ((await res.json()) as AgentView).id;
   await until(() => hub.get(agentId)?.link === 'online' && hub.get(agentId)?.status != null);
 });
 
 after(() => {
-  hub.stop();
-  store.close();
+  app.close();
   mock.kill();
 });
 
@@ -90,12 +90,31 @@ test('rejects a bad task and unknown agents', async () => {
   assert.equal((await call('POST', '/agents/999/task/release-control')).status, 404);
 });
 
+test('the dispatcher sends queued maps to an idle agent with a home platform and follows them to done', async () => {
+  assert.equal((await call('PUT', `/agents/${agentId}/cell`, { a: 3, b: 4, groundY: -61, xpBath: false })).status, 200);
+  const map = Buffer.alloc(16384, 28 * 4 + 2).toString('base64');
+  const created = await call('POST', '/projects', { name: 'red', gridW: 2, gridH: 1, palette: { '28': 'minecraft:red_concrete' }, maps: [map, map] });
+  assert.equal(created.status, 201);
+  assert.equal((await call('PUT', '/queue/dispatching', { enabled: true })).status, 204);
+  app.dispatcher.start();
+  const sent: string[] = [];
+  await until(() => {
+    const id = hub.get(agentId)?.status?.task?.id;
+    if (id && !sent.includes(id)) sent.push(id);
+    const tasks = app.store.allTasks();
+    return tasks.length === 2 && tasks.every((t) => t.state === 'done');
+  }, 30_000);
+  assert.equal(sent.filter((id) => id.startsWith('ma-t')).length, 2);
+  const status = hub.get(agentId)!.status!;
+  assert.equal(status.task!.state, 'DONE');
+  // the mock walks the platform of cell (3, 4): x near 384, z near 512
+  assert.ok(Math.abs(status.player!.x - 384) < 80 && Math.abs(status.player!.z - 512) < 200, JSON.stringify(status.player));
+  const mapRes = await app.hub.getTaskMap(agentId);
+  assert.equal(mapRes!.colors, map);
+});
+
 function call(method: string, p: string, body?: unknown): Promise<Response> {
-  return Promise.resolve(api.request(p, {
-    method,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  }));
+  return admin.call(method, p, body);
 }
 
 async function until(check: () => boolean, timeoutMs = 10_000): Promise<void> {

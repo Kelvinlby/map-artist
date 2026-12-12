@@ -10,7 +10,8 @@
  * It accepts a task (PUT /v1/task) and fakes its progress through the machine's states, one step per
  * `--step-ms` (default 1000): prepare, then per trip its loads (restock, edit, audit) and hold rows, then lock and
  * deliver. It emits `task` events (a warning midway, done at the end), supports DELETE /v1/task (cancelled) and
- * POST /v1/task/release-control (paused for 10 steps, then resumed).
+ * POST /v1/task/release-control (paused for 10 steps, then resumed). The player walks the task's platform like a real
+ * build (doc/platform.md: yard, band, lane) and GET /v1/task/map returns a map that fills in from north to south.
  */
 
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -49,7 +50,7 @@ let settings: AgentSettings = { enabled: false, dropDespawnSeconds: 180 };
 const started = Date.now();
 
 function status(): AgentStatus {
-  const t = (Date.now() - started) / 10_000;
+  const [x, z] = position();
   return {
     agentId,
     moduleEnabled: settings.enabled,
@@ -57,9 +58,9 @@ function status(): AgentStatus {
     player: {
       username: `mock_${port}`,
       dimension: 'minecraft:overworld',
-      x: port * 10 + Math.cos(t) * 20,
-      y: 64,
-      z: Math.sin(t) * 20,
+      x,
+      y: task ? task.input.platform.groundY + 1 : 64,
+      z,
       health: 20,
       food: 20,
     },
@@ -83,6 +84,69 @@ interface MockTask {
   released: number;
   /** The state to go back to after a release. */
   before: string;
+  /** The held map's colors (x + 128 y); 0 = not drawn yet. */
+  colors: Uint8Array;
+  blueprint: Uint8Array;
+  /** When the current step started, for smooth movement within a step. */
+  stepAt: number;
+  /** Map rows that are final after the current trip. */
+  bandRows: [number, number];
+}
+
+/** Where the player is: idle it circles near the origin; on a task it walks the platform of doc/platform.md. */
+function position(): [number, number] {
+  if (!task) {
+    const t = (Date.now() - started) / 10_000;
+    return [Math.cos(t) * 20, Math.sin(t) * 20];
+  }
+  const cx = 128 * task.input.platform.a;
+  const cz = 128 * task.input.platform.b;
+  const f = Math.min(1, (Date.now() - task.stepAt) / stepMs);
+  const lerp = (a: [number, number], b: [number, number]): [number, number] => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  const row = (r: number) => cz - 64 + r;
+  const safe: [number, number] = [cx + 0.5, cz + 84.5];
+  const [b0, b1] = task.bandRows;
+  const s = task.status;
+  switch (s.state) {
+    case 'BUILD.RESTOCK':
+      return lerp(safe, [cx + 1.5, cz + 66.5 + 2 * (s.load % 10)]);
+    case 'BUILD.TO_BAND':
+      return lerp([cx + 1.5, cz + 70.5], [cx - 63.5, row(b0) + 0.5]);
+    case 'BUILD.EDIT':
+      return [cx - 63.5 + 127 * f, row(b0 + (b1 - b0) * (0.5 + 0.5 * Math.sin(f * 40))) + 0.5];
+    case 'BUILD.COLLECT':
+      return lerp([cx + 63.5, row(b1) + 0.5], [cx + 0.5, row(b1) + 1.5]);
+    case 'BUILD.AUDIT':
+      return lerp([cx + 0.5, row(b1) + 1.5], safe);
+    case 'BUILD.TO_LANE':
+      return lerp(safe, [cx + 0.5, Math.min(cz + 191, row(b0) + 108) + 0.5]);
+    case 'BUILD.HOLD':
+    case 'BUILD.VERIFY':
+      return [cx + 0.5, Math.min(cz + 191, row(s.holdRow) + 108) + 0.5];
+    case 'PREPARE.DUMP_INVENTORY':
+      return lerp(safe, [cx - 1.5, cz + 66.5]);
+    case 'PREPARE.EQUIP':
+    case 'PREPARE.FETCH_MAP':
+      return [cx - 1.5, cz + 68.5];
+    case 'LOCK_MAP':
+      return lerp(safe, [cx - 1.5, cz + 72.5]);
+    case 'DELIVER':
+      return [cx - 1.5, cz + 70.5];
+    default:
+      return safe;
+  }
+}
+
+/** Draws the map as the hold of a trip would: rows before `final` get their blueprint color, the next ones junk. */
+function drawMap(t: MockTask, final: number): void {
+  for (let y = 0; y < 128; y++) {
+    if (y >= final + 24) break;
+    for (let x = 0; x < 128; x++) {
+      const i = x + 128 * y;
+      const want = t.blueprint[i]!;
+      t.colors[i] = y < final ? want : (want & ~3) | ((want + x + y) % 3);
+    }
+  }
 }
 
 let task: MockTask | null = null;
@@ -119,6 +183,7 @@ function* run(t: MockTask): Generator<void, void, void> {
   s.mapId = 1000 + Math.floor(Math.random() * 9000);
   for (let trip = 1; trip <= tripCount; trip++) {
     s.trip = trip;
+    t.bandRows = [Math.round(((trip - 1) * 128) / tripCount), Math.round((trip * 128) / tripCount) - 1];
     for (let l = 0; l < LOADS_PER_TRIP; l++) {
       s.load++;
       for (const state of ['BUILD.SERVICE_STOP', 'BUILD.RESTOCK', 'BUILD.TO_BAND', 'BUILD.EDIT', 'BUILD.COLLECT', 'BUILD.AUDIT']) {
@@ -131,6 +196,7 @@ function* run(t: MockTask): Generator<void, void, void> {
     s.state = 'BUILD.HOLD';
     for (let row = 1; row <= HOLD_ROWS; row++) {
       s.holdRow = Math.round(((trip - 1 + row / HOLD_ROWS) * 128) / tripCount);
+      drawMap(t, s.holdRow);
       yield;
     }
     s.state = 'BUILD.VERIFY';
@@ -138,6 +204,7 @@ function* run(t: MockTask): Generator<void, void, void> {
     s.pixelsVerified = Math.round((trip * BLUEPRINT_BYTES) / tripCount);
     if (trip === Math.ceil(tripCount / 2)) emit('warning', 'restock chest low', { item: Object.values(t.input.palette)[0] ?? null });
   }
+  drawMap(t, 128);
   for (const state of ['FINAL_VERIFY', 'LOCK_MAP', 'DELIVER', 'CLEANUP', 'RESTORE']) {
     s.state = state;
     yield;
@@ -156,6 +223,7 @@ function step(): void {
     }
     return;
   }
+  task.stepAt = Date.now();
   task.steps.next();
 }
 setInterval(step, stepMs);
@@ -170,6 +238,10 @@ function startTask(input: BuildTask): TaskStatus {
     steps: undefined as unknown as Generator<void, void, void>,
     released: 0,
     before: '',
+    colors: new Uint8Array(BLUEPRINT_BYTES),
+    blueprint: new Uint8Array(Buffer.from(input.blueprint, 'base64')),
+    stepAt: Date.now(),
+    bandRows: [0, 0],
   };
   t.steps = run(t);
   task = t;
@@ -237,6 +309,9 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(204, { 'Cache-Control': 'no-store' });
       return res.end();
+    case 'GET /v1/task/map':
+      if (!task || task.status.mapId === null) return json(res, 404, { error: 'No map' });
+      return json(res, 200, { mapId: task.status.mapId, colors: Buffer.from(task.colors).toString('base64') });
     case 'POST /v1/task/release-control':
       if (task && !TERMINAL.has(task.status.state) && task.released === 0) {
         task.released = RELEASE_STEPS;
