@@ -7,7 +7,7 @@ path (layout A in §8, the fastest layout simulated). `plugin/maplab/` builds ex
 All positions are relative to the cell: `cx = 128a`, `cz = 128b`, ground block at `Y = G` (superflat: `G = -61`).
 
 Each agent has one platform, fixed for good, set in its own config file (`platform`: `a`, `b`, `groundY` = `G`,
-`airplace`, `xpBath`, `filler`; protocol/agent-api.md). The agent derives every station below from it
+`airplace`, `xpBath`, `filler`: the support and reference block, default `minecraft:resin_block` (Block of Resin); protocol/agent-api.md). The agent derives every station below from it
 (`plugin/.../build/Yard.java`); no position ever leaves the agent, so the website cannot see where a platform is.
 Map row `r` is block `z = cz - 64 + r`; the map's south edge is row 127 (`z = cz + 63`).
 

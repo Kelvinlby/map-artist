@@ -13,7 +13,7 @@ import java.util.Random;
  */
 final class MapSim {
 	static final int R = 128, GRASS = 1, STONE = 11;
-	static final String FILLER = "minecraft:cobblestone";
+	static final String FILLER = "minecraft:resin_block";
 
 	final byte[] colors = new byte[16384];
 	int step;

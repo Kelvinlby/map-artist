@@ -35,9 +35,9 @@ class YardTest {
 		assertNull(t.xpBath);
 		assertFalse(t.settings.airplace);
 		// filler, map, pane, then the palette by color id: R0..R4
-		assertEquals(List.of("minecraft:cobblestone", "minecraft:map", "minecraft:glass_pane", "minecraft:red_concrete", "minecraft:black_concrete"),
+		assertEquals(List.of("minecraft:resin_block", "minecraft:map", "minecraft:glass_pane", "minecraft:red_concrete", "minecraft:black_concrete"),
 			List.copyOf(t.restockChests.keySet()));
-		assertEquals(new BlockPos(258, -60, -62), t.restockChests.get("minecraft:cobblestone"));
+		assertEquals(new BlockPos(258, -60, -62), t.restockChests.get("minecraft:resin_block"));
 		assertEquals(new BlockPos(258, -60, -54), t.restockChests.get("minecraft:black_concrete"));
 	}
 
@@ -49,7 +49,7 @@ class YardTest {
 		assertEquals(new BlockPos(261, -60, -62), Yard.restockChest(p, 20));
 		assertEquals(new BlockPos(264, -60, -60), Yard.restockChest(p, 41));
 		BuildTask t = new BuildTask();
-		t.palette = Map.of(28, "minecraft:cobblestone"); // same item as the filler: one chest
+		t.palette = Map.of(28, "minecraft:resin_block"); // same item as the filler: one chest
 		t.restockChests = Map.of("minecraft:dirt", new BlockPos(0, 0, 0)); // whatever a request carried is replaced
 		Yard.apply(t, p);
 		assertEquals(3, t.restockChests.size());
