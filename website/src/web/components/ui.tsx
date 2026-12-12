@@ -27,6 +27,7 @@ const paths: Record<string, ReactNode> = {
   x: <path d="M6 6l12 12M18 6L6 18" />,
   map: <><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z" /><path d="M9 4v14M15 6v14" /></>,
   shield: <path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3Z" />,
+  power: <><path d="M12 3v8" /><path d="M6.4 6.4a8 8 0 1 0 11.2 0" /></>,
   edit: <><path d="M4 20h4L19 9l-4-4L4 16v4Z" /></>,
 };
 

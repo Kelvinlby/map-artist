@@ -90,16 +90,16 @@ export function AgentCard({ agent: a, map, me }: Props) {
         </div>
       </div>
       <div className="agent-foot">
-        <div className="kv grow">
+        <div className="kv">
           {p && <span>HP <b>{p.health ?? '?'}</b></span>}
           {p && <span>Food <b>{p.food ?? '?'}</b></span>}
-          {p && <span><b>{Math.floor(p.x)}, {Math.floor(p.y)}, {Math.floor(p.z)}</b></span>}
           {a.status?.inventory && <span>Totem <b>{a.status.inventory.totem ? 'yes' : 'no'}</b></span>}
-          {task && <span>Load <b>{task.load} / {task.loads || '–'}</b></span>}
+          {task && <span>Load <b>{task.load}/{task.loads || '–'}</b></span>}
+          {p && <span className="faint">{Math.floor(p.x)}, {Math.floor(p.y)}, {Math.floor(p.z)}</span>}
           {a.link !== 'online' && <span className="faint">{a.error ?? ''} · seen {timeAgo(a.lastSeen)}</span>}
         </div>
         {admin && (
-          <>
+          <div className="agent-actions">
             {running && a.link === 'online' && (
               <>
                 <button className="btn sm" onClick={act(() => api.releaseControl(a.id), 'Control released')}>Release control</button>
@@ -108,15 +108,18 @@ export function AgentCard({ agent: a, map, me }: Props) {
                 })}>Cancel task</button>
               </>
             )}
-            <button className="btn sm" disabled={a.link !== 'online'} title="The agent's MapArtist module" onClick={act(() =>
-              api.putSettings(a.id, { dropDespawnSeconds: 180, ...a.settings, enabled: !a.settings?.enabled }))}>
-              {a.settings?.enabled ? 'Module on' : 'Module off'}
+            <span className="grow" />
+            <button className={`btn sm icon ghost ${a.settings?.enabled ? 'on' : ''}`} disabled={a.link !== 'online'}
+              title={`Map Artist module is ${a.settings?.enabled ? 'on' : 'off'}: click to turn it ${a.settings?.enabled ? 'off' : 'on'}`}
+              aria-label={a.settings?.enabled ? 'Turn module off' : 'Turn module on'}
+              onClick={act(() => api.putSettings(a.id, { dropDespawnSeconds: 180, ...a.settings, enabled: !a.settings?.enabled }))}>
+              <Icon name="power" size={16} />
             </button>
             <button className="btn sm icon ghost" title="Home platform" aria-label="Home platform" onClick={() => setEditCell(true)}><Icon name="map" size={16} /></button>
             <button className="btn sm icon ghost danger" title="Remove agent" aria-label="Remove agent" onClick={act(async () => {
               if (confirm(`Remove agent ${a.name}? Its running queue task goes back to the queue.`)) await api.removeAgent(a.id);
             }, 'Agent removed')}><Icon name="trash" size={16} /></button>
-          </>
+          </div>
         )}
       </div>
       {editCell && <CellModal agent={a} onClose={() => setEditCell(false)} />}
