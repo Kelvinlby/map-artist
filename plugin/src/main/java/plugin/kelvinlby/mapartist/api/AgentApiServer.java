@@ -342,7 +342,7 @@ public final class AgentApiServer {
         obj.add("connection", conn);
         obj.addProperty("platform", store.get().platform.configured);
 
-        obj.add("player", online ? player() : null);
+        obj.add("player", online ? player(store.get().platform) : null);
         TaskRunner runner = tasks();
         obj.add("task", runner != null ? tree(runner.status()) : JsonNull.INSTANCE);
         obj.add("inventory", runner != null ? tree(runner.inventory()) : JsonNull.INSTANCE);
@@ -351,7 +351,29 @@ public final class AgentApiServer {
         return obj;
     }
 
-    private static JsonObject player() {
+    /**
+     * The platform view the website draws, relative to the cell's center (doc/platform.md): the cell and its north
+     * strip, the lane down to row 255 and the yard. Outside it the position is not reported.
+     */
+    private static final double VIEW_MIN_X = -66, VIEW_MAX_X = 66, VIEW_MIN_Z = -66, VIEW_MAX_Z = 194;
+
+    /**
+     * {@code player.platformPos}: where the bot stands relative to its own cell's center ({@code x - 128a},
+     * {@code z - 128b}), to 0.1 block, for the website's platform view. Only in the overworld, with a platform
+     * configured, and inside the view; else null. Never a world coordinate: the cell itself is not reported.
+     */
+    private static JsonElement platformPos(plugin.kelvinlby.mapartist.config.MapArtistConfig.Platform platform, String dimension) {
+        if (platform == null || !platform.configured || !"minecraft:overworld".equals(dimension)) return JsonNull.INSTANCE;
+        var pc = CACHE.getPlayerCache();
+        double x = pc.getX() - 128.0 * platform.a, z = pc.getZ() - 128.0 * platform.b;
+        if (!(x >= VIEW_MIN_X && x < VIEW_MAX_X && z >= VIEW_MIN_Z && z < VIEW_MAX_Z)) return JsonNull.INSTANCE;
+        var pos = new JsonObject();
+        pos.addProperty("x", Math.round(x * 10) / 10.0);
+        pos.addProperty("z", Math.round(z * 10) / 10.0);
+        return pos;
+    }
+
+    private static JsonObject player(plugin.kelvinlby.mapartist.config.MapArtistConfig.Platform platform) {
         var p = new JsonObject();
         var profile = CACHE.getProfileCache().getProfile();
         p.addProperty("username", profile != null ? profile.getName() : null);
@@ -361,6 +383,7 @@ public final class AgentApiServer {
         var self = CACHE.getPlayerCache().getThePlayer();
         p.addProperty("health", self != null ? self.getHealth() : null);
         p.addProperty("food", self != null ? self.getFood() : null);
+        p.add("platformPos", platformPos(platform, worldName != null ? worldName.asString() : null));
         return p;
     }
 

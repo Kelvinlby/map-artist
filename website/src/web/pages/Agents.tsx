@@ -21,7 +21,7 @@ export function AgentsPage({ me, live }: { me: Me; live: LiveState }) {
           <h1>Agents</h1>
           <p>Every bot builds its own map on its own platform at the same time. Maps update live.</p>
           <div className="legend" style={{ marginTop: 6 }}>
-            <span><i style={{ background: 'var(--accent)' }} />bot while holding</span>
+            <span><i style={{ background: 'var(--accent)' }} />bot (on its platform)</span>
             <span><i style={{ border: '1.5px solid #378add', borderRadius: '50%' }} />map update disc (while holding)</span>
             <span><i style={{ background: '#8a8a84' }} />junk pixels, rewritten later</span>
             <span><i style={{ background: '#ba7517' }} />restock chests</span>

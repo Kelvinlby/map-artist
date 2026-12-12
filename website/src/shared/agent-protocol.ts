@@ -38,6 +38,12 @@ export interface AgentPlayer {
   username: string | null;
   /** The player's profile UUID (with dashes). Absent from older agents. */
   uuid?: string | null;
+  /**
+   * Where the bot stands relative to its own cell's center (blocks, x east, z south), for the platform view; null
+   * outside the view (cell, lane to row 255, yard), in another dimension or without a platform. Never a world
+   * coordinate. Absent from older agents.
+   */
+  platformPos?: { x: number; z: number } | null;
   dimension: string | null;
   health: number | null;
   food: number | null;

@@ -11,7 +11,8 @@ Change the spec and all of them in the same commit.
 **No world coordinate crosses this API.** Each agent builds on one fixed platform (doc/platform.md), set only in its own
 config file (`platform`, below) and never readable over the API. The agent derives every chest and station position from
 it. Requests carry what to build (blueprint, palette, policies); responses report progress in map terms (rows, pixels,
-trips) and distances, never positions.
+trips) and distances. The one position reported is relative to the agent's own cell and only inside its platform
+view (`player.platformPos`), so the platform's place in the world stays unknown.
 
 ## Transport
 
@@ -69,7 +70,7 @@ Snapshot of runtime state.
   "moduleEnabled": true,
   "connection": {"online": true, "server": "2b2t.org:25565", "inQueue": false, "queuePosition": 0},
   "platform": true,
-  "player": {"username": "Steve", "dimension": "minecraft:overworld", "health": 20.0, "food": 20},
+  "player": {"username": "Steve", "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5", "dimension": "minecraft:overworld", "health": 20.0, "food": 20, "platformPos": {"x": 0.5, "z": 84.5}},
   "task": {
     "id": "proj3-map7", "state": "BUILD.HOLD", "trip": 3, "trips": 9, "load": 5, "loads": 14, "holdRow": 41,
     "pixelsVerified": 3640, "defects": 0, "mapId": 4711, "paused": null, "metersWalked": 5210
@@ -94,6 +95,7 @@ Snapshot of runtime state.
   - `mapId`: the map item's id once created, else `null`.
   - `paused`: `null`, or `{"reason", "item"}` while paused; `item` is the missing item id for a supply pause, else `null`.
   - `metersWalked`: horizontal distance the bot moved during the task, in blocks (teleports and respawns not counted).
+- `player.platformPos` is `{"x", "z"}`: where the bot stands relative to its own cell's center (`x − 128a`, `z − 128b`, blocks, to 0.1), for the website's platform view; `null` outside the view (X `[−66, 66)`, Z `[−66, 194)`: the cell, its north strip, the lane to row 255, the yard), in another dimension, or without a platform. Never a world coordinate. Agents older than this addition omit it.
 - `player.uuid` is the player's profile UUID (with dashes); agents older than this addition omit it.
 - `account` is the Minecraft account and a swap in progress (see [Account](#account)); agents without account swapping omit it.
 - `inventory` is `null` while offline or when the agent cannot run tasks. `items`: count by item id (blocks, maps, panes...). `tools`: every tool carried, with durability left. `food`: food items carried. `totem`: a totem is in the offhand. The scheduler uses it to send supplies before a `PAUSED(supply)` happens. Agents older than this addition omit the field.

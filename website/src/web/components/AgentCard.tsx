@@ -244,16 +244,23 @@ function WorldView({ agent: a, colors, blueprint }: { agent: LiveAgent; colors: 
     g.fillText('map', X(-64) + 2, Z(64) + 11);
     g.fillText('yard', X(8), Z(74));
     g.fillText('lane', X(3), Z(186));
-    // while holding, the bot stands on the lane at its standing row (a map-relative row, not a position)
+    // the bot: its position relative to the cell when the agent reports it (every second), else, while holding, the
+    // lane at its standing row (older agents). The ring is the map's update disc, only while the map is held.
     const task = a.status?.task;
-    if (task?.state === 'BUILD.HOLD' && task.holdRow >= 0) {
-      const bx = X(0) + S / 2;
-      const bz = Z(-64 + task.holdRow) + S / 2;
-      g.strokeStyle = '#378add';
-      g.lineWidth = 1.5;
-      g.beginPath();
-      g.arc(bx, bz, 127 * S, 0, Math.PI * 2);
-      g.stroke();
+    const holding = task?.state === 'BUILD.HOLD' && task.holdRow >= 0;
+    const pos = a.status?.player?.platformPos;
+    let bot: [number, number] | null = null;
+    if (pos) bot = [X(pos.x), Z(pos.z)];
+    else if (holding) bot = [X(0) + S / 2, Z(-64 + task!.holdRow) + S / 2];
+    if (bot) {
+      const [bx, bz] = bot;
+      if (holding) {
+        g.strokeStyle = '#378add';
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.arc(bx, bz, 127 * S, 0, Math.PI * 2);
+        g.stroke();
+      }
       g.fillStyle = accent;
       g.strokeStyle = dark ? '#000' : '#fff';
       g.lineWidth = 2;

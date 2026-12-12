@@ -12,7 +12,8 @@
  * `--step-ms` (default 1000): prepare, then per trip its loads (restock, edit, audit) and hold rows, then lock and
  * deliver. It emits `task` events (a warning midway, done at the end), supports DELETE /v2/task (cancelled) and
  * POST /v2/task/release-control (paused for 10 steps, then resumed). The player walks a platform like a real build
- * (doc/platform.md: yard, band, lane), relative to a cell it never reports; status shows only `task.metersWalked`.
+ * (doc/platform.md: yard, band, lane), relative to a cell it never reports; status shows `player.platformPos` (relative
+ * to that cell) and `task.metersWalked`.
  * GET /v2/task/map returns a map that fills in from north to south.
  *
  * Account swaps (POST/DELETE /v2/account/swap, POST /v2/account/logout) go through HANDOVER (the task pauses),
@@ -118,6 +119,13 @@ function resumeAfterSwap(): void {
   }
 }
 
+/** The fake walk, relative to the cell's center, rounded as the agent does; the yard's safe spot without a task. */
+function platformPos(): { x: number; z: number } | null {
+  if (!hasPlatform) return null;
+  const [x, z] = task && !TERMINAL.has(task.status.state) ? position(task) : [0.5, 84.5];
+  return { x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 };
+}
+
 function inGame(): boolean {
   return account.signedIn && (account.swap === null || account.swap.state === 'HANDOVER');
 }
@@ -128,7 +136,7 @@ function status(): AgentStatus {
     moduleEnabled: settings.enabled,
     platform: hasPlatform,
     connection: { online: inGame(), server: 'mock.local:25565', inQueue: false, queuePosition: 0 },
-    player: inGame() ? { username: account.name, uuid: account.uuid, dimension: 'minecraft:overworld', health: 20, food: 20 } : null,
+    player: inGame() ? { username: account.name, uuid: account.uuid, dimension: 'minecraft:overworld', health: 20, food: 20, platformPos: platformPos() } : null,
     task: task ? { ...task.status } : null,
     inventory: inventory(),
     account: { ...account, swap: account.swap ? { ...account.swap } : null },
