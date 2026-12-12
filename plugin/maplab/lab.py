@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Map-art lab: the platform of doc/platform.md for cell (0, 0) on the walk lab's superflat world, and a test task.
 
-    lab.py platform          print the server console commands that build and stock the platform
-    lab.py task [kind]       print the task JSON (kind: patch (default), tiny)
+    lab.py platform [kind]   print the server console commands that build and stock the platform
+    lab.py task [kind]       print the task JSON (kind: patch (default), tiny, image, colors)
 """
 import base64
 import json
@@ -17,6 +17,21 @@ GRASS = 1
 # palette of the lab blueprint: map color id -> item (doc/map-color-table.md)
 PALETTE = {1: "minecraft:grass_block", 8: "minecraft:white_concrete", 25: "minecraft:blue_concrete",
            28: "minecraft:red_concrete", 29: "minecraft:black_concrete"}
+# every map color but WATER (12, shaded by depth, not height): one practical block each (doc/map-color-table.md §2),
+# picked to drop itself when mined where there is a choice
+ALL_COLORS = {c: "minecraft:" + b for c, b in {
+    1: "grass_block", 2: "birch_planks", 3: "mushroom_stem", 4: "redstone_block", 5: "packed_ice", 6: "iron_block",
+    7: "oak_leaves", 8: "white_concrete", 9: "clay", 10: "dirt", 11: "stone_bricks", 13: "oak_planks", 14: "quartz_block",
+    15: "orange_concrete", 16: "magenta_concrete", 17: "light_blue_concrete", 18: "yellow_concrete", 19: "lime_concrete",
+    20: "pink_concrete", 21: "gray_concrete", 22: "light_gray_concrete", 23: "cyan_concrete", 24: "purple_concrete",
+    25: "blue_concrete", 26: "brown_concrete", 27: "green_concrete", 28: "red_concrete", 29: "black_concrete",
+    30: "gold_block", 31: "diamond_block", 32: "lapis_block", 33: "emerald_block", 34: "spruce_planks", 35: "netherrack",
+    36: "white_terracotta", 37: "orange_terracotta", 38: "magenta_terracotta", 39: "light_blue_terracotta",
+    40: "yellow_terracotta", 41: "lime_terracotta", 42: "pink_terracotta", 43: "gray_terracotta",
+    44: "light_gray_terracotta", 45: "cyan_terracotta", 46: "purple_terracotta", 47: "blue_terracotta",
+    48: "brown_terracotta", 49: "green_terracotta", 50: "red_terracotta", 51: "black_terracotta", 52: "crimson_nylium",
+    53: "crimson_planks", 54: "crimson_hyphae", 55: "warped_nylium", 56: "warped_planks", 57: "warped_hyphae",
+    58: "warped_wart_block", 59: "cobbled_deepslate", 60: "raw_iron_block", 61: "verdant_froglight"}.items()}
 FILLER = "minecraft:cobblestone"
 MAP, PANE = "minecraft:map", "minecraft:glass_pane"
 
@@ -24,8 +39,17 @@ MAP, PANE = "minecraft:map", "minecraft:glass_pane"
 DUMP, FOOD, PRODUCT, TABLE = (CX - 2, Y1, CZ + 66), (CX - 2, Y1, CZ + 68), (CX - 2, Y1, CZ + 70), (CX - 2, Y1, CZ + 72)
 BATH = (CX - 3, Y1, CZ + 76)
 SPAWN = (CX - 2, Y1, CZ + 80)
-RESTOCK_ITEMS = [FILLER, MAP, PANE] + [PALETTE[c] for c in sorted(PALETTE)]
-RESTOCK = {item: (CX + 2, Y1, CZ + 66 + 2 * i) for i, item in enumerate(RESTOCK_ITEMS)}
+
+
+def palette(kind):
+    return ALL_COLORS if kind == "colors" else PALETTE
+
+
+def restock(kind):
+    """Restock chests R0.. in columns of 20 (doc/platform.md §2): x = cx+2, cx+5, cx+8, ..., every other block in z."""
+    pal = palette(kind)
+    items = [FILLER, MAP, PANE] + [pal[c] for c in sorted(pal)]
+    return {item: (CX + 2 + 3 * (i // 20), Y1, CZ + 66 + 2 * (i % 20)) for i, item in enumerate(items)}
 
 
 def stacks(item, n=27, count=64, components=None):
@@ -68,7 +92,7 @@ def fill_boxes(x0, x1, y0, y1, z0, z1, block, limit=32768):
     return cmds
 
 
-def platform():
+def platform(kind):
     x0, x1 = CX - 72, CX + 72          # cell + margin
     z0, z1 = CZ - 72, CZ + 200         # north strip .. end of the lane
     c = [f"forceload add {x0} {z0} {x1} {z1}", "difficulty peaceful", "gamerule spawn_mobs false", "gamerule spawn_monsters false",
@@ -83,8 +107,8 @@ def platform():
     c.append(chest(FOOD, stacks("minecraft:golden_carrot", 9), "east"))
     c.append(f"setblock {PRODUCT[0]} {PRODUCT[1]} {PRODUCT[2]} chest[facing=east]{{Items:[]}} replace")
     c.append(f"setblock {TABLE[0]} {TABLE[1]} {TABLE[2]} cartography_table replace")
-    for item, pos in RESTOCK.items():
-        n = 4 if item in (MAP, PANE) else 27
+    for item, pos in restock(kind).items():
+        n = 4 if item in (MAP, PANE) else 27 if kind != "colors" else 6
         c.append(chest(pos, stacks(item, n), "west"))
     c += bath()
     sx, sy, sz = SPAWN
@@ -127,8 +151,48 @@ def bath():
     ]
 
 
+def image():
+    """A whole 128x128 test picture: black border, blue ring, red disc, white checkered corners, shade gradients."""
+    import math
+    bp = bytearray([GRASS * 4 + 1] * 16384)
+    for y in range(128):
+        for x in range(128):
+            r = math.hypot(x - 63.5, y - 63.5)
+            ang = math.atan2(y - 63.5, x - 63.5)
+            col, shade = GRASS, 1
+            if x < 2 or y < 2 or x > 125 or y > 125:
+                col, shade = 29, 1
+            elif 24 <= r < 32:
+                col, shade = 25, int((ang + math.pi) / (2 * math.pi) * 3) % 3   # three shade sectors
+            elif r < 14:
+                col, shade = 28, min(2, x * 3 // 128 + (y - 50) // 10 % 2)      # shade steps across the disc
+            elif (x < 26 or x > 101) and (y < 26 or y > 101) and (x // 6 + y // 6) % 2 == 0 and x > 3 and y > 3 and x < 124 and y < 124:
+                col, shade = 8, (x // 6) % 3                                     # checkered corners
+            elif 60 <= y < 68 and (x < 22 or x > 105):
+                col, shade = GRASS, 0 if y < 64 else 2                           # shaded grass bars
+            bp[x + 128 * y] = col * 4 + shade
+    return bp
+
+
+def all_colors():
+    """Every color in every shade: per color a tile of three 4x4 swatches (LOW, NORMAL, HIGH), 8 tiles a row
+    (12 wide, 4 apart), 8 rows (4 tall, 4 apart) from row 4; the rest is untouched grass."""
+    bp = bytearray([GRASS * 4 + 1] * 16384)
+    for i, c in enumerate(sorted(ALL_COLORS)):
+        tx, ty = 2 + 16 * (i % 8), 4 + 8 * (i // 8)
+        for shade in range(3):
+            for y in range(ty, ty + 4):
+                for x in range(tx + 4 * shade, tx + 4 * shade + 4):
+                    bp[x + 128 * y] = c * 4 + shade
+    return bp
+
+
 def blueprint(kind):
-    """All grass NORMAL (the untouched ground) plus a test patch."""
+    """All grass NORMAL (the untouched ground) plus a test patch, or the whole test image."""
+    if kind == "image":
+        return base64.b64encode(bytes(image())).decode()
+    if kind == "colors":
+        return base64.b64encode(bytes(all_colors())).decode()
     bp = bytearray([GRASS * 4 + 1] * 16384)
     colors = [8, 25, 28, 29]
     if kind == "tiny":
@@ -145,13 +209,13 @@ def blueprint(kind):
 
 def task(kind):
     pos = lambda p: {"x": p[0], "y": p[1], "z": p[2]}
-    used = {GRASS} | {8, 25, 28, 29}
+    pal = palette(kind)
     return {
         "taskId": f"lab-{kind}",
         "blueprint": blueprint(kind),
-        "palette": {str(c): PALETTE[c] for c in sorted(used)},
+        "palette": {str(c): pal[c] for c in sorted(pal)},
         "platform": {"a": A, "b": B, "groundY": G},
-        "restockChests": {item: pos(p) for item, p in RESTOCK.items()},
+        "restockChests": {item: pos(p) for item, p in restock(kind).items()},
         "filler": FILLER,
         "dumpChest": pos(DUMP), "foodChest": pos(FOOD), "productChest": pos(PRODUCT),
         "cartographyTable": pos(TABLE), "xpBath": pos(BATH), "spawnPoint": pos(SPAWN),
@@ -162,7 +226,10 @@ def task(kind):
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "platform":
-        print("\n".join(platform()))
+        print("\n".join(platform(sys.argv[2] if len(sys.argv) > 2 else "patch")))
+    elif what == "counts":
+        from collections import Counter
+        print(Counter((v // 4, v % 4) for v in image()))
     elif what == "task":
         print(json.dumps(task(sys.argv[2] if len(sys.argv) > 2 else "patch")))
     else:
