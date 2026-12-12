@@ -107,9 +107,12 @@ export class AgentClient {
     await this.request<void>(`${API_PREFIX}/task/release-control`, { method: 'POST' });
   }
 
-  /** POST /v2/account/swap: hand the task back, sign the account out, wait for a new sign-in. 409 while a swap runs. */
-  async accountSwap(): Promise<void> {
-    await this.request<unknown>(`${API_PREFIX}/account/swap`, { method: 'POST' });
+  /**
+   * POST /v2/account/swap with a saved Microsoft refresh token: the agent hands the task back, signs the account out and
+   * signs in from the token. 409 while a swap runs. The token goes to the agent only, never anywhere else.
+   */
+  async accountSwap(refreshToken: string): Promise<void> {
+    await this.request<unknown>(`${API_PREFIX}/account/swap`, { method: 'POST', body: JSON.stringify({ refreshToken }) });
   }
 
   /** DELETE /v2/account/swap: cancel a swap under way. */

@@ -78,6 +78,22 @@ export interface TaskRecord {
   colors: number;
 }
 
+/**
+ * A Microsoft sign-in a user saved. `refreshToken` is sealed by the Vault: never plain text here, never sent to a
+ * browser; only accounts/accounts.ts opens it.
+ */
+export interface McAccountRecord {
+  id: number;
+  ownerId: number;
+  ownerName: string;
+  uuid: string;
+  name: string;
+  refreshToken: string;
+  addedAt: number;
+  refreshedAt: number;
+  error: string | null;
+}
+
 /** Who the account on an agent belongs to (account swaps through the website), and a swap a user started. */
 export interface AgentAccountRecord {
   agentId: number;
@@ -90,6 +106,10 @@ export interface AgentAccountRecord {
   swapBy: number | null;
   swapByName: string | null;
   swapAt: number | null;
+  /** The saved account the agent plays as, or null (signed in some other way). */
+  accountId: number | null;
+  /** The saved account the swap under way signs in, or null. */
+  swapAccount: number | null;
 }
 
 const MIGRATIONS: string[] = [
@@ -188,6 +208,20 @@ const MIGRATIONS: string[] = [
      swap_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
      swap_at INTEGER
    );`,
+  // saved Microsoft sign-ins: refresh tokens sealed by accounts/vault.ts, its key outside the database
+  `CREATE TABLE mc_accounts (
+     id INTEGER PRIMARY KEY,
+     owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     uuid TEXT NOT NULL UNIQUE,
+     name TEXT NOT NULL,
+     refresh_token TEXT NOT NULL,
+     added_at INTEGER NOT NULL,
+     refreshed_at INTEGER NOT NULL,
+     error TEXT
+   );
+   CREATE INDEX mc_accounts_owner ON mc_accounts(owner_id);
+   ALTER TABLE agent_accounts ADD COLUMN account_id INTEGER REFERENCES mc_accounts(id) ON DELETE SET NULL;
+   ALTER TABLE agent_accounts ADD COLUMN swap_account INTEGER REFERENCES mc_accounts(id) ON DELETE SET NULL;`,
 ];
 
 type Row = Record<string, SQLInputValue>;
@@ -497,15 +531,62 @@ export class Store {
   }
 
   /** Writes the given fields of the agent's row (creating it). */
-  setAgentAccount(agentId: number, change: Partial<Pick<AgentAccountRecord, 'ownerId' | 'uuid' | 'name' | 'swapBy' | 'swapAt'>>): void {
+  setAgentAccount(agentId: number, change: Partial<Pick<AgentAccountRecord, 'ownerId' | 'uuid' | 'name' | 'swapBy' | 'swapAt' | 'accountId' | 'swapAccount'>>): void {
     const cur = this.agentAccount(agentId);
-    const v = { ownerId: cur?.ownerId ?? null, uuid: cur?.uuid ?? null, name: cur?.name ?? null, swapBy: cur?.swapBy ?? null, swapAt: cur?.swapAt ?? null, ...change };
+    const v = {
+      ownerId: cur?.ownerId ?? null, uuid: cur?.uuid ?? null, name: cur?.name ?? null, swapBy: cur?.swapBy ?? null, swapAt: cur?.swapAt ?? null,
+      accountId: cur?.accountId ?? null, swapAccount: cur?.swapAccount ?? null, ...change,
+    };
     this.run(
-      `INSERT INTO agent_accounts (agent_id, owner_id, uuid, name, swap_by, swap_at) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO agent_accounts (agent_id, owner_id, uuid, name, swap_by, swap_at, account_id, swap_account) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(agent_id) DO UPDATE SET owner_id = excluded.owner_id, uuid = excluded.uuid, name = excluded.name,
-       swap_by = excluded.swap_by, swap_at = excluded.swap_at`,
-      agentId, v.ownerId, v.uuid, v.name, v.swapBy, v.swapAt,
+       swap_by = excluded.swap_by, swap_at = excluded.swap_at, account_id = excluded.account_id, swap_account = excluded.swap_account`,
+      agentId, v.ownerId, v.uuid, v.name, v.swapBy, v.swapAt, v.accountId, v.swapAccount,
     );
+  }
+
+  // ---- saved Microsoft sign-ins ----
+
+  /** Every saved account, or one owner's. */
+  mcAccounts(ownerId?: number): McAccountRecord[] {
+    const sql = 'SELECT m.*, u.username AS owner_name FROM mc_accounts m JOIN users u ON u.id = m.owner_id';
+    const rows = ownerId === undefined ? this.all(`${sql} ORDER BY u.username, m.name`) : this.all(`${sql} WHERE m.owner_id = ? ORDER BY m.name`, ownerId);
+    return rows.map(toMcAccount);
+  }
+
+  mcAccount(id: number): McAccountRecord | null {
+    const r = this.one('SELECT m.*, u.username AS owner_name FROM mc_accounts m JOIN users u ON u.id = m.owner_id WHERE m.id = ?', id);
+    return r ? toMcAccount(r) : null;
+  }
+
+  mcAccountByUuid(uuid: string): McAccountRecord | null {
+    const r = this.one('SELECT m.*, u.username AS owner_name FROM mc_accounts m JOIN users u ON u.id = m.owner_id WHERE m.uuid = ?', uuid);
+    return r ? toMcAccount(r) : null;
+  }
+
+  addMcAccount(a: Omit<McAccountRecord, 'id' | 'ownerName'>): number {
+    const r = this.run(
+      'INSERT INTO mc_accounts (owner_id, uuid, name, refresh_token, added_at, refreshed_at, error) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      a.ownerId, a.uuid, a.name, a.refreshToken, a.addedAt, a.refreshedAt, a.error,
+    );
+    return Number(r.lastInsertRowid);
+  }
+
+  updateMcAccount(id: number, change: Partial<Pick<McAccountRecord, 'name' | 'refreshToken' | 'refreshedAt' | 'error'>>): void {
+    const cols: Record<string, string> = { name: 'name', refreshToken: 'refresh_token', refreshedAt: 'refreshed_at', error: 'error' };
+    const sets: string[] = [];
+    const values: SQLInputValue[] = [];
+    for (const [key, value] of Object.entries(change)) {
+      const col = cols[key];
+      if (!col) continue;
+      sets.push(`${col} = ?`);
+      values.push(value as SQLInputValue);
+    }
+    if (sets.length) this.run(`UPDATE mc_accounts SET ${sets.join(', ')} WHERE id = ?`, ...values, id);
+  }
+
+  deleteMcAccount(id: number): boolean {
+    return this.run('DELETE FROM mc_accounts WHERE id = ?', id).changes > 0;
   }
 
   close(): void {
@@ -518,7 +599,15 @@ function toAgentAccount(r: Row): AgentAccountRecord {
   const s = (v: SQLInputValue | undefined) => (v === null || v === undefined ? null : String(v));
   return {
     agentId: Number(r.agent_id), ownerId: n(r.owner_id), ownerName: s(r.owner_name), uuid: s(r.uuid), name: s(r.name),
-    swapBy: n(r.swap_by), swapByName: s(r.swap_by_name), swapAt: n(r.swap_at),
+    swapBy: n(r.swap_by), swapByName: s(r.swap_by_name), swapAt: n(r.swap_at), accountId: n(r.account_id), swapAccount: n(r.swap_account),
+  };
+}
+
+function toMcAccount(r: Row): McAccountRecord {
+  return {
+    id: Number(r.id), ownerId: Number(r.owner_id), ownerName: String(r.owner_name), uuid: String(r.uuid), name: String(r.name),
+    refreshToken: String(r.refresh_token), addedAt: Number(r.added_at), refreshedAt: Number(r.refreshed_at),
+    error: r.error === null ? null : String(r.error),
   };
 }
 

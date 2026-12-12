@@ -191,12 +191,27 @@ public final class AgentApiServer {
         handle(ex, "POST", e -> accountStart(e, false));
     }
 
+    /** Body of a swap: optional {@code {"refreshToken": "..."}} (a saved Microsoft sign-in). */
     private void accountStart(HttpExchange ex, boolean logout) throws IOException {
         var swap = MapArtistPlugin.ACCOUNTS;
         if (swap == null) { sendJson(ex, 503, error("Account swapping is not available")); return; }
+        String token = null;
+        if (!logout) {
+            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8).trim();
+            if (!body.isEmpty()) {
+                try {
+                    var obj = GSON.fromJson(body, JsonObject.class);
+                    var t = obj == null ? null : obj.get("refreshToken");
+                    if (t != null && !t.isJsonNull()) token = t.getAsString();
+                } catch (RuntimeException bad) {
+                    sendJson(ex, 400, error("Expected {\"refreshToken\": string} or no body"));
+                    return;
+                }
+            }
+        }
         try {
             if (logout) swap.logout();
-            else swap.swap();
+            else swap.swap(token);
         } catch (IllegalStateException busy) {
             sendJson(ex, 409, error(busy.getMessage()));
             return;

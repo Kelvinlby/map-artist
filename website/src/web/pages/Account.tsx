@@ -1,10 +1,11 @@
-/** The signed-in user's own account: password, passkeys, sessions. Changes need the current password. */
+/** The signed-in user's own account: password, passkeys, saved Minecraft accounts, sessions. Password changes need the current one. */
 
 import { browserSupportsWebAuthn, startRegistration } from '@simplewebauthn/browser';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { Me, PasskeyView, SessionView } from '../../shared/website-api.ts';
 import { LIMITS } from '../../shared/website-api.ts';
 import { api, errorText } from '../api.ts';
+import { McAccountsCard } from '../components/McAccounts.tsx';
 import { Icon, Modal, timeAgo, toast } from '../components/ui.tsx';
 
 export function AccountPage({ me }: { me: Me }) {
@@ -51,6 +52,7 @@ export function AccountPage({ me }: { me: Me }) {
           </div>
         </div>
       </div>
+      <McAccountsCard me={me} />
       <div className="card" style={{ marginTop: 18 }}>
         <div className="card-head"><h2>Signed-in sessions</h2></div>
         <div style={{ overflowX: 'auto' }}>

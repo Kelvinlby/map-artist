@@ -24,6 +24,7 @@ import {
 import { AgentHttpError } from './agents/agent-client.ts';
 import type { AgentHub } from './agents/agent-hub.ts';
 import { AccountError, type AgentAccounts } from './agents/agent-accounts.ts';
+import { AccountsError, type McAccounts } from './accounts/accounts.ts';
 import { validateBuildTask } from './agents/build-task.ts';
 import { Auth, newWebauthnId, SESSION_MAX_MS, UserError, type Authenticated } from './auth/auth.ts';
 import { checkPasswordPolicy, generatePassword, hashPassword } from './auth/password.ts';
@@ -42,6 +43,7 @@ export interface ApiDeps {
   dispatcher: Dispatcher;
   live: LiveTracker;
   accounts: AgentAccounts;
+  mcAccounts: McAccounts;
 }
 
 type Env = { Variables: { auth: Authenticated } };
@@ -54,7 +56,7 @@ export function cookieName(settings: Settings): string {
 }
 
 export function createApi(deps: ApiDeps): Hono<Env> {
-  const { settings, store, hub, auth, dispatcher, live, accounts } = deps;
+  const { settings, store, hub, auth, dispatcher, live, accounts, mcAccounts } = deps;
   const api = new Hono<Env>();
   const COOKIE = cookieName(settings);
   const ip = (c: Context) => clientIp(c, settings);
@@ -256,23 +258,67 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     return c.json(accounts.decorate(hub.list(u.role === 'admin'), { id: u.id, role: u.role }));
   });
 
-  // ---- account swap (the agent's ZenithProxy signs accounts in; no token ever reaches the website) ----
+  // ---- saved Minecraft accounts (Microsoft sign-ins; tokens sealed on the server, never returned) ----
 
-  const accountAction = (event: string, f: (viewer: { id: number; role: Role }, agentId: number) => Promise<void>, status: 202 | 204) =>
+  const viewerOf = (c: Context<Env>) => ({ id: c.var.auth.user.id, role: c.var.auth.user.role });
+
+  api.get('/mc-accounts', (c) => c.json(mcAccounts.list(viewerOf(c))));
+
+  api.post('/mc-accounts/login', async (c) => {
+    try {
+      const login = await mcAccounts.beginLogin(viewerOf(c));
+      audit(c, 'mc-account.login.started');
+      return c.json(login, 201);
+    } catch (e) {
+      if (e instanceof AccountsError) return fail(c, e.status, e.message);
+      throw e;
+    }
+  });
+
+  api.get('/mc-accounts/login/:id', (c) => {
+    const login = mcAccounts.login(viewerOf(c), c.req.param('id'));
+    return login ? c.json(login) : fail(c, 404, 'No such sign-in');
+  });
+
+  api.delete('/mc-accounts/login/:id', (c) => (mcAccounts.cancelLogin(viewerOf(c), c.req.param('id')) ? c.body(null, 204) : fail(c, 404, 'No such sign-in')));
+
+  api.delete('/mc-accounts/:id', async (c) => {
+    const id = Number(c.req.param('id'));
+    let agents: number[];
+    try {
+      const a = mcAccounts.usable(viewerOf(c), id);
+      agents = mcAccounts.remove(viewerOf(c), id);
+      audit(c, 'mc-account.deleted', `${a.name} (${a.ownerName})`);
+    } catch (e) {
+      if (e instanceof AccountsError) return fail(c, e.status, e.message);
+      throw e;
+    }
+    // agents playing as it are signed out: nothing of a deleted account stays in use
+    await accounts.forget(agents);
+    return c.body(null, 204);
+  });
+
+  // ---- account swap on agents ----
+
+  const accountAction = (event: string, f: (viewer: { id: number; role: Role }, agentId: number, body: unknown) => Promise<void>, status: 202 | 204) =>
     async (c: Context<Env>) => {
       const id = Number(c.req.param('id'));
-      const u = c.var.auth.user;
+      const body = c.req.method === 'POST' ? await readJson(c) : undefined;
       try {
-        await f({ id: u.id, role: u.role }, id);
+        await f(viewerOf(c), id, body);
       } catch (e) {
-        if (e instanceof AccountError) return fail(c, e.status, e.message);
+        if (e instanceof AccountError || e instanceof AccountsError) return fail(c, e.status, e.message);
         return agentFailure(c, e);
       }
       audit(c, event, String(id));
       return c.body(null, status);
     };
 
-  api.post('/agents/:id/account/swap', accountAction('agent.account.swap', (v, id) => accounts.swap(v, id), 202));
+  api.post('/agents/:id/account/swap', accountAction('agent.account.swap', (v, id, body) => {
+    const accountId = isObject(body) ? body.accountId : undefined;
+    if (!Number.isInteger(accountId)) throw new AccountsError(400, 'Expected {accountId: number}');
+    return accounts.swap(v, id, accountId as number);
+  }, 202));
   api.delete('/agents/:id/account/swap', accountAction('agent.account.swap.cancelled', (v, id) => accounts.cancel(v, id), 204));
   api.post('/agents/:id/account/logout', accountAction('agent.account.logout', (v, id) => accounts.logout(v, id), 202));
 
@@ -473,13 +519,17 @@ export function createApi(deps: ApiDeps): Hono<Env> {
     return c.body(null, 204);
   });
 
-  api.delete('/users/:id', requireAdmin, (c) => {
+  api.delete('/users/:id', requireAdmin, async (c) => {
     const id = Number(c.req.param('id'));
     const target = store.userById(id);
     if (!target) return fail(c, 404, 'No such user');
     if (id === c.var.auth.user.id) return fail(c, 409, 'You cannot delete yourself');
     if (target.role === 'admin' && !target.disabled && store.countActiveAdmins() <= 1) return fail(c, 409, 'There must be at least one active admin');
+    // their saved accounts go with them: agents playing as one are signed out
+    const theirs = new Set(store.mcAccounts(id).map((a) => a.id));
+    const playing = store.agentAccounts().filter((r) => r.accountId !== null && theirs.has(r.accountId)).map((r) => r.agentId);
     store.deleteUser(id);
+    await accounts.forget(playing);
     audit(c, 'user.deleted', target.username);
     return c.body(null, 204);
   });

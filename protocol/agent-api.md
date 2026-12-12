@@ -182,9 +182,12 @@ Turns the agent's control lock off without stopping the task, so a player can lo
 
 ### Account
 
-The agent plays as ZenithProxy's own account, signed in by ZenithProxy's own Microsoft **device-code** login. Tokens
-stay in ZenithProxy's auth cache (`mc_auth_cache.json`) on the agent's machine and **never cross this API**: no route
-takes or returns a token. What crosses it is the sign-in link and code a person types on Microsoft's site.
+The agent plays as ZenithProxy's own account, kept in ZenithProxy's auth cache (`mc_auth_cache.json`). A swap signs the
+next account in either from a **saved Microsoft refresh token** the website sends (the website keeps its members'
+sign-ins, encrypted) or, without one, through ZenithProxy's own **device-code** login. The token goes one way only:
+no route returns a token, and the agent keeps none after the account is swapped out (the auth cache is cleared on
+every swap). The link between website and agent must be protected (localhost, VPN, SSH tunnel), since it carries the
+token in the request.
 
 `status.account`:
 
@@ -205,7 +208,16 @@ takes or returns a token. What crosses it is the sign-in link and code a person 
 
 #### `POST /v2/account/swap`
 
-Swaps the account. `202` with `status.account`; `409` while a swap is under way; `503` when the agent cannot swap.
+Swaps the account. Body (optional):
+
+```json
+{"refreshToken": "<Microsoft refresh token>"}
+```
+
+The token is from MinecraftAuth's default Java application (client `00000000402b5328` on login.live.com, scope
+`service::user.auth.xboxlive.com::MBI_SSL`), the one ZenithProxy's device-code type uses. Without a body the agent
+asks for a device code instead. `202` with `status.account`; `400` for a malformed body; `409` while a swap is under
+way; `503` when the agent cannot swap.
 
 1. `HANDOVER`: a running task is given back (doc/build-state-machine.md §6.6): the map goes into the product chest,
    the task's blocks into their restock chests, tools and food back, the account's own items back from the dump
@@ -214,8 +226,10 @@ Swaps the account. `202` with `status.account`; `409` while a swap is under way;
 2. `RECONNECT`: a manual disconnect (ZenithProxy's AutoReconnect stays out), the auth cache cleared (always: no
    account is kept for later), the device-code login type. Accounts ZenithProxy's whitelist auto-added for the old
    account are removed again, so a former account cannot connect to the proxy.
-3. `LOGIN`: ZenithProxy connects and asks for a device code; `swap.login` shows it until someone signs in or it
-   expires (ZenithProxy tries up to 3 codes). On success the new account is online and the task resumes with it:
+3. `LOGIN`: with a token, the agent builds ZenithProxy's auth cache from it (MinecraftAuth
+   `JavaAuthManager.create(...).login(refreshToken)`, the cache saved, the configured username set to the profile) and
+   connects; a refused token ends the swap with `error` set. Without one, ZenithProxy connects and asks for a device
+   code; `swap.login` shows it until someone signs in or it expires (ZenithProxy tries up to 3 codes). On success the new account is online and the task resumes with it:
    `VALIDATE` (it waits `PAUSED(account away from the platform)` while the account is not in the overworld within 160
    blocks of the yard), the whole `PREPARE` with the map taken from the product chest, then the build from the map
    bytes. On failure `error` is set and the agent stays offline with no account.

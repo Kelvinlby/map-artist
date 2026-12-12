@@ -16,8 +16,9 @@
  * GET /v2/task/map returns a map that fills in from north to south.
  *
  * Account swaps (POST/DELETE /v2/account/swap, POST /v2/account/logout) go through HANDOVER (the task pauses),
- * RECONNECT and LOGIN with a fake device code; the fake sign-in completes by itself after `--login-steps` steps
- * (default 8) as a new random player, and the task resumes.
+ * RECONNECT and LOGIN. With `{"refreshToken"}` in the body the sign-in completes after `--login-steps` steps (default
+ * 8) as the player in a fake token `rt-<uuid>-...` (else a random one); without a body it shows a fake device code
+ * first. Then the task resumes.
  */
 
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -63,6 +64,8 @@ const loginSteps = Math.max(1, Number(values['login-steps']));
 
 const account: AgentAccount = { uuid: randomUUID(), name: `mock_${port}`, signedIn: true, swap: null, error: null };
 let swapSteps = 0;
+/** The fake token of the swap under way, or null (device code). */
+let swapToken: string | null = null;
 
 function startSwap(logout: boolean): void {
   account.swap = { state: 'HANDOVER', logout, login: null };
@@ -95,12 +98,14 @@ function stepSwap(): void {
     }
     sw.state = 'LOGIN';
     swapSteps = 0;
-    sw.login = { url: 'https://www.microsoft.com/link?otc=MOCK1234', verificationUri: 'https://www.microsoft.com/link', code: 'MOCK1234', expiresAt: Date.now() + 15 * 60_000 };
+    if (!swapToken) sw.login = { url: 'https://www.microsoft.com/link?otc=MOCK1234', verificationUri: 'https://www.microsoft.com/link', code: 'MOCK1234', expiresAt: Date.now() + 15 * 60_000 };
   } else if (sw.state === 'LOGIN' && swapSteps >= loginSteps) {
     account.swap = null;
     account.signedIn = true;
-    account.uuid = randomUUID();
+    const fromToken = /^rt-([0-9a-f-]{36})-/.exec(swapToken ?? '')?.[1];
+    account.uuid = fromToken ?? randomUUID();
     account.name = `mock_${Math.floor(Math.random() * 10000)}`;
+    swapToken = null;
     resumeAfterSwap();
   }
 }
@@ -402,7 +407,20 @@ const server = createServer(async (req, res) => {
     case 'POST /v2/account/swap':
     case 'POST /v2/account/logout':
       if (account.swap) return json(res, 409, { error: `An account swap is under way (${account.swap.state})` });
-      startSwap(route.endsWith('logout'));
+      {
+        let token: string | null = null;
+        const body = await readBody(req);
+        if (body.trim()) {
+          try {
+            const t = (JSON.parse(body) as { refreshToken?: unknown }).refreshToken;
+            token = typeof t === 'string' && t ? t : null;
+          } catch {
+            return json(res, 400, { error: 'Expected {"refreshToken": string} or no body' });
+          }
+        }
+        startSwap(route.endsWith('logout'));
+        swapToken = route.endsWith('logout') ? null : token;
+      }
       return json(res, 202, account);
     case 'DELETE /v2/account/swap': {
       const sw = account.swap;

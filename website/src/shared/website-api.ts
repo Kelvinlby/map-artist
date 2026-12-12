@@ -38,6 +38,39 @@ export interface AgentAccountView {
   /** The user who started the swap under way, or null. Only they get `status.account.swap.login`. */
   swapBy: number | null;
   swapByName: string | null;
+  /** The saved account the agent plays as, or null (signed in another way, or the account was deleted). */
+  accountId: number | null;
+}
+
+/** A saved Microsoft sign-in (GET /api/mc-accounts). Never carries a token. */
+export interface McAccountView {
+  id: number;
+  uuid: string;
+  /** Player name. */
+  name: string;
+  ownerId: number;
+  ownerName: string;
+  addedAt: number;
+  /** Last time the sign-in was refreshed (and so known to work). */
+  refreshedAt: number;
+  /** Why the sign-in does not work, or null. */
+  error: string | null;
+  /** Agents playing as this account. */
+  agents: { id: number; name: string }[];
+}
+
+/** A Microsoft device-code sign-in under way (POST /api/mc-accounts/login). */
+export interface McLoginView {
+  id: string;
+  state: 'waiting' | 'done' | 'failed';
+  userCode: string;
+  verificationUri: string;
+  /** The sign-in link with the code filled in. */
+  url: string;
+  expiresAt: number;
+  error: string | null;
+  /** The account saved, once done. */
+  account: McAccountView | null;
 }
 
 /** A task event as received by the website. */

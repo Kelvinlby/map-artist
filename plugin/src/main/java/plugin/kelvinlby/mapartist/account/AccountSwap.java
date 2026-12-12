@@ -57,6 +57,8 @@ public final class AccountSwap {
     private volatile boolean logout;
     private volatile MsaDeviceCode code;
     private volatile String error;
+    /** The saved sign-in for the swap under way, or null (device code). Cleared once used. */
+    private volatile String refreshToken;
     /** Changed by every request: a stale worker gives up. */
     private long generation;
 
@@ -70,9 +72,14 @@ public final class AccountSwap {
         return phase != Phase.IDLE;
     }
 
-    /** Starts a swap. IllegalStateException while one is under way. */
-    public synchronized void swap() {
+    /**
+     * Starts a swap. With a Microsoft refresh token (saved by the website) the new account is signed in from it, through
+     * ZenithProxy's own MinecraftAuth and auth cache; without one ZenithProxy asks for a device-code sign-in.
+     * IllegalStateException while a swap is under way. The token is kept in memory until used, never logged or returned.
+     */
+    public synchronized void swap(String refreshToken) {
         start(false);
+        this.refreshToken = refreshToken == null || refreshToken.isBlank() ? null : refreshToken;
     }
 
     /** Signs the account out (after the handover); the agent stays offline. IllegalStateException while a swap is under way. */
@@ -110,6 +117,7 @@ public final class AccountSwap {
         if (phase != Phase.IDLE) throw new IllegalStateException("An account swap is under way (" + phase + ")");
         long gen = ++generation;
         logout = logoutOnly;
+        refreshToken = null;
         error = null;
         code = null;
         phase = Phase.HANDOVER;
@@ -157,6 +165,12 @@ public final class AccountSwap {
                 if (gen != generation) return;
                 phase = Phase.LOGIN;
             }
+            String saved = refreshToken;
+            refreshToken = null;
+            if (saved != null && !signIn(saved)) {
+                finish(gen, "The saved Microsoft sign-in was refused: add the account again");
+                return;
+            }
             Set<UUID> before = whitelistUuids();
             proxy.connect(); // blocks through the device-code login; posts ClientLoginFailedEvent on failure
             if (gen != generation) return;
@@ -172,6 +186,29 @@ public final class AccountSwap {
         } catch (Exception e) {
             LOG.error("MapArtist: account swap failed", e);
             finish(gen, "Swap failed: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Builds ZenithProxy's auth cache from a Microsoft refresh token, the way ZenithProxy would after a device-code
+     * sign-in: MinecraftAuth's default Java application (the same as ZenithProxy's device-code type), the cache file
+     * written, the configured username set to the profile so ZenithProxy's login uses the cache.
+     */
+    private static boolean signIn(String refreshToken) {
+        try {
+            var session = net.raphimc.minecraftauth.java.JavaAuthManager.create(Authenticator.INSTANCE.createHttpClient()).login(refreshToken);
+            session.getMinecraftToken().getUpToDateUnchecked();
+            var profile = session.getMinecraftProfile().getUpToDateUnchecked();
+            session.getMinecraftPlayerCertificates().getUpToDateUnchecked();
+            Authenticator.INSTANCE.saveAuthCache(session);
+            Authenticator.INSTANCE.updateConfig(session);
+            com.zenith.Globals.saveConfig();
+            LOG.info("MapArtist: signed in as {} from the saved sign-in", profile.getName());
+            return true;
+        } catch (Exception e) {
+            // the message only: never the request (it carries the token)
+            LOG.warn("MapArtist: saved sign-in refused: {}", e.getClass().getSimpleName());
+            return false;
         }
     }
 

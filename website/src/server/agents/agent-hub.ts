@@ -91,8 +91,8 @@ export class AgentHub {
   }
 
   /** Starts an account swap on the agent. Throws when there is no such agent or the agent refuses. */
-  async accountSwap(id: number): Promise<void> {
-    await this.client(id).accountSwap();
+  async accountSwap(id: number, refreshToken: string): Promise<void> {
+    await this.client(id).accountSwap(refreshToken);
   }
 
   async cancelAccountSwap(id: number): Promise<void> {
