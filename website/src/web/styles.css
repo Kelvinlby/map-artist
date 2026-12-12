@@ -169,8 +169,8 @@ input[type='checkbox'] { accent-color: var(--accent); width: 16px; height: 16px;
   border: 0; background: transparent; color: var(--text-2); font: 500 13px var(--font); padding: 5px 12px; border-radius: 7px;
   cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
 }
-.sidebar-foot .seg { display: flex; }
-.sidebar-foot .seg button { flex: 1; justify-content: center; }
+.sidebar-foot .seg, .field > .seg { display: flex; }
+.sidebar-foot .seg button, .field > .seg button { flex: 1; justify-content: center; }
 .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 
 /* ---- badges, alerts ---- */
