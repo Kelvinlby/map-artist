@@ -105,6 +105,8 @@ public final class ColumnEditor implements Activity {
 	private static final int LEAVE_PER_TICK = 16, TRAIL_GRACE = 5;
 	/** Printer sweep: reach kept in hand for a placement to count as the sweep's (the bot may be moving). */
 	private static final double SWEEP_MARGIN = 0.3;
+	/** Printer sweep: ticks a new walk may wait for trailing placements the bot can still send from where it stands. */
+	private static final int DRAIN_MAX = 40;
 	/** Ticks between checks of the columns already passed; how far beyond reach they are checked. */
 	private static final int PASSED_EVERY = 10;
 	private static final double PASSED_RANGE = 2;
@@ -176,6 +178,8 @@ public final class ColumnEditor implements Activity {
 	/** Printer sweep: cells (x, z as BlockPos.asLong(x, 0, z)) of the walker's route this tick. */
 	private final Set<Long> route = new HashSet<>();
 	private long lastStage;
+	/** Printer sweep: ticks the next walk has waited for the trailing placements (reset when a walk starts). */
+	private int drainTicks;
 
 	private int index;
 	private Phase phase = Phase.PLAN;
@@ -551,6 +555,7 @@ public final class ColumnEditor implements Activity {
 		trailSince.put(e.key(), tickCount);
 		left++;
 		walks = 0;
+		drainTicks = 0;
 		nextColumn(null);
 	}
 
@@ -774,11 +779,16 @@ public final class ColumnEditor implements Activity {
 		List<SweepItem> out = new ArrayList<>();
 		Set<BlockPos> seen = new HashSet<>();
 		List<ColumnEdit> cols = new ArrayList<>(trailing.values());
+		int reached = cols.size();
 		for (int j = index; j < edits.size() && j < index + SWEEP_LOOKAHEAD; j++) cols.add(edits.get(j));
 		Vec3 eyes = eyes();
-		for (ColumnEdit c : cols) {
+		for (int i = 0; i < cols.size(); i++) {
+			ColumnEdit c = cols.get(i);
 			Op o = sweepOp(c);
 			if (o == null || o.mine() || watchingPending(o.pos()) || !seen.add(o.pos()) || !sweepable(o)) continue;
+			// columns ahead of the loop get no block at body height yet: the loop leaves columns in its north-to-south
+			// order, and a block placed early could stand in the way of the walks still to come
+			if (i >= reached && Sweep.bodyHeight(o.pos(), feet)) continue;
 			out.add(new SweepItem(c, o, eyes.distanceTo(Vec3.atCenterOf(o.pos()))));
 		}
 		out.sort(java.util.Comparator.comparingDouble(SweepItem::dist));
@@ -900,6 +910,8 @@ public final class ColumnEditor implements Activity {
 			}
 		}
 		if (!found) return false;
+		if (printer && draining()) return true; // the walk starts once the sweep has sent what it can from here
+		drainTicks = 0;
 		badStands.add(BlockPos.asLong(bx, 0, bz)); // Tried once: a failed or useless walk there is not repeated
 		walks++;
 		goalX = bx;
@@ -909,6 +921,22 @@ public final class ColumnEditor implements Activity {
 		ticks = 0;
 		phase = Phase.WALK;
 		return true;
+	}
+
+	/**
+	 * Printer: whether a new walk should wait (at most {@link #DRAIN_MAX} ticks) because a trailing column still has a
+	 * placement the sweep can send from here: walking off first would leave it behind, or put it on the route.
+	 */
+	private boolean draining() {
+		if (trailing.isEmpty() || drainTicks >= DRAIN_MAX) return false;
+		for (ColumnEdit c : trailing.values()) {
+			Op o = sweepOp(c);
+			if (o != null && !o.mine() && !watchingPending(o.pos()) && sweepable(o)) {
+				drainTicks++;
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -954,8 +982,20 @@ public final class ColumnEditor implements Activity {
 			phase = Phase.PLAN;
 			return;
 		}
+		if (!walk.isDone() && ticks > WALK_TICKS) {
+			ctx.walker.cancel();
+			walk = null;
+			fails++;
+			phase = Phase.PLAN;
+			return;
+		}
 		if (printer && !walk.isDone() && index < edits.size()) {
 			ColumnEdit e = edits.get(index);
+			if (op != null && !op.mine() && !BlockPlacer.free(op.pos()) && !watchingPending(op.pos())) {
+				// the sweep placed it already: plan again (the walk goes on unless the next column wants another)
+				phase = Phase.PLAN;
+				return;
+			}
 			if (op == null) {
 				// walking toward a column out of view: plan it once it is
 				if (ctx.world.at(MapGeometry.px(e.key()), MapGeometry.py(e.key())) != null) phase = Phase.PLAN;
@@ -967,15 +1007,7 @@ public final class ColumnEditor implements Activity {
 				return;
 			}
 		}
-		if (!walk.isDone()) {
-			if (ticks > WALK_TICKS) {
-				ctx.walker.cancel();
-				walk = null;
-				fails++;
-				phase = Phase.PLAN;
-			}
-			return;
-		}
+		if (!walk.isDone()) return;
 		Walker.Result r = walk.getNow(null);
 		walk = null;
 		if (r == null || r.outcome() != Walker.Outcome.ARRIVED) {

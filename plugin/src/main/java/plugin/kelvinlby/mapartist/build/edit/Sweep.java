@@ -27,9 +27,14 @@ public final class Sweep {
 	 * @param route cells of the route as {@link BlockPos#asLong}(x, 0, z), see {@link #routeCells}
 	 */
 	public static boolean allowed(BlockPos p, int feet, double botZ, Set<Long> route) {
-		if (p.getY() < feet || p.getY() > feet + 1) return true;
+		if (!bodyHeight(p, feet)) return true;
 		if (p.getZ() >= (int) Math.floor(botZ - 0.3)) return false;
 		return !route.contains(BlockPos.asLong(p.getX(), 0, p.getZ()));
+	}
+
+	/** Whether a block in cell {@code p} would stand at the feet or head height of a bot with its feet in row {@code feet}. */
+	public static boolean bodyHeight(BlockPos p, int feet) {
+		return p.getY() >= feet && p.getY() <= feet + 1;
 	}
 
 	/**

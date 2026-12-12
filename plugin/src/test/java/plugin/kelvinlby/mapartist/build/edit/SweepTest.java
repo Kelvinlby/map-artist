@@ -24,6 +24,14 @@ class SweepTest {
 	}
 
 	@Test
+	void bodyHeightIsTheFeetAndHeadRows() {
+		assertFalse(Sweep.bodyHeight(new BlockPos(0, FEET - 1, 0), FEET));
+		assertTrue(Sweep.bodyHeight(new BlockPos(0, FEET, 0), FEET));
+		assertTrue(Sweep.bodyHeight(new BlockPos(0, FEET + 1, 0), FEET));
+		assertFalse(Sweep.bodyHeight(new BlockPos(0, FEET + 2, 0), FEET));
+	}
+
+	@Test
 	void bodyHeightOnlyNorthOfTheBody() {
 		// bot at z 10.5: its body spans 10.2..10.8, so row 9 is behind it, rows 10 and south are not
 		assertTrue(Sweep.allowed(new BlockPos(3, FEET, 9), FEET, 10.5, Set.of()));
