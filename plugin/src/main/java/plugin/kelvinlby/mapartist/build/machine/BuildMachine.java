@@ -25,6 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 import static com.github.rfresh2.EventConsumer.of;
+import static com.zenith.Globals.BOT;
 import static com.zenith.Globals.EVENT_BUS;
 import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
 
@@ -89,6 +90,7 @@ public final class BuildMachine implements TaskRunner {
 		r.stageTicks++;
 		TaskRecord rec = r.record;
 		if (rec.state.terminal() && !restorePending(rec) && !r.cancelDeliver) return;
+		countWalked(r);
 		try {
 			Invariants.selection(r);
 		} catch (RuntimeException e) {
@@ -123,6 +125,21 @@ public final class BuildMachine implements TaskRunner {
 				logOnce("stand still", e);
 			}
 		}
+	}
+
+	/** Adds the horizontal distance moved since the last tick to {@code counters.metersWalked}; jumps (teleport, respawn) are skipped. */
+	private static void countWalked(Run r) {
+		if (r.record.state.terminal() || r.onlineTicks < 5 || !Game.online()) {
+			r.walkX = Double.NaN;
+			return;
+		}
+		double x = BOT.getX(), z = BOT.getZ();
+		if (!Double.isNaN(r.walkX)) {
+			double d = Math.hypot(x - r.walkX, z - r.walkZ);
+			if (d < 4) r.record.counters.metersWalked += d;
+		}
+		r.walkX = x;
+		r.walkZ = z;
 	}
 
 	/** Plugin shutdown: write the task record one last time. */
@@ -287,7 +304,8 @@ public final class BuildMachine implements TaskRunner {
 		}
 		Paused paused = rec.state == State.PAUSED ? new Paused(rec.pausedReason, rec.pausedItem) : null;
 		return new TaskStatus(rec.task.taskId, stateName(rec.state), rec.tripIndex, trips, rec.loadIndex,
-			r.loads == null ? 0 : r.loads.size(), rec.holdRow, verified, rec.defects.size(), rec.mapId, paused);
+			r.loads == null ? 0 : r.loads.size(), rec.holdRow, verified, rec.defects.size(), rec.mapId, paused,
+			Math.round(rec.counters.metersWalked));
 	}
 
 	@Override

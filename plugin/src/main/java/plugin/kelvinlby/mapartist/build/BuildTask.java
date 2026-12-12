@@ -7,7 +7,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * The task input (build-state-machine.md §1), as sent in {@code PUT /v1/task} and stored in {@code task.json}.
+ * The task input (build-state-machine.md §1), stored in {@code task.json}. {@code PUT /v2/task} carries only the
+ * blueprint, the palette and the settings; {@link Yard#apply} fills in the site (platform, chests, stations, filler,
+ * {@code settings.airplace}) from the agent's local config, so no coordinate ever crosses the API.
  * Public mutable fields, deserialized with Gson. Positions are block positions; a station is used from within reach.
  */
 public class BuildTask {

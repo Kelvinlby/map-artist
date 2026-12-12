@@ -16,6 +16,7 @@ import plugin.kelvinlby.mapartist.build.io.Drops;
 import plugin.kelvinlby.mapartist.build.io.Inventory;
 import plugin.kelvinlby.mapartist.build.plan.BuildPlanner;
 import plugin.kelvinlby.mapartist.build.plan.ColumnEdit;
+import plugin.kelvinlby.mapartist.build.plan.ColumnReq;
 import plugin.kelvinlby.mapartist.build.plan.Load;
 import plugin.kelvinlby.mapartist.build.plan.MapGeometry;
 import plugin.kelvinlby.mapartist.build.plan.Surface;
@@ -431,6 +432,20 @@ final class BuildPhase {
 		Status s = r.drive("collect", () -> new Collector(r.ctx(), min, max, null));
 		if (s == Status.FAILED) r.warn("collect: " + r.finished.failure(), null);
 		if (s != Status.RUNNING) {
+			if (r.finished instanceof Collector c && r.record.task.cell().airplace() && r.uncoverRounds < 2) {
+				java.util.Set<Integer> trapped = c.trappedColumns();
+				if (!trapped.isEmpty()) {
+					// a drop under a floating block: clear those columns, collect, and let AUDIT build them again
+					r.uncoverRounds++;
+					List<ColumnEdit> clear = new ArrayList<>();
+					for (int k : trapped) clear.add(new ColumnEdit(k, new ColumnReq(BuildPlanner.EMPTY, ColumnReq.ANY), false));
+					r.warn("collect: drops under floating blocks, clearing their columns", Map.of("columns", trapped.size()));
+					r.pending = clear;
+					r.collectThenEdit = false;
+					r.go(State.EDIT);
+					return;
+				}
+			}
 			if (r.finished instanceof Collector c && c.left() > 0) {
 				if (Inventory.freeBlockSlots() == 0) {
 					// no room for them: deposit at the depot, then this load's EDIT (all done, so quick) and COLLECT again
@@ -466,6 +481,7 @@ final class BuildPhase {
 
 	private static void loadDone(Run r) {
 		TaskRecord rec = r.record;
+		r.uncoverRounds = 0;
 		rec.counters.loads++;
 		Trip trip = r.trip();
 		if (r.fixing || r.load.index() < 0) {

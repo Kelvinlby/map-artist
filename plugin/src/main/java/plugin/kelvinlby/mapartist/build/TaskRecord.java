@@ -41,7 +41,9 @@ public class TaskRecord {
 	public record ItemCount(String item, int count) {}
 
 	public static class Counters {
-		public long placed, mined, holds, loads, startedAtMs, metersWalked;
+		public long placed, mined, holds, loads, startedAtMs;
+		/** Horizontal distance moved while the task ran (status.task.metersWalked). */
+		public double metersWalked;
 		public int deaths, totemPops, reHolds;
 	}
 

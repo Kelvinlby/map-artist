@@ -41,6 +41,8 @@ public final class Collector implements Activity {
 	/** Drop entity id -> standing cells tried for it. */
 	private final Map<Integer, Integer> tries = new HashMap<>();
 	private final Map<Integer, List<BlockPos>> tried = new HashMap<>();
+	/** Drops already tried with a digging walk to their own block (see {@link #tick}). */
+	private final java.util.Set<Integer> dug = new java.util.HashSet<>();
 	private WorldView.Drop target;
 	private CompletableFuture<Walker.Result> walk;
 	private int ticks, total, arrivedTicks, taken;
@@ -69,6 +71,18 @@ public final class Collector implements Activity {
 			WorldView.Drop next = next();
 			if (next == null) return finish();
 			BlockPos spot = spot(next);
+			if (spot == null && !dug.contains(next.entityId()) && Hands.solid((int) Math.floor(next.x()), (int) Math.floor(next.y()) - 1, (int) Math.floor(next.z()))) {
+				// nothing in reach by walking (a drop in a gap or a cleared hole): one walk to its own block that may
+				// mine and scaffold its way in and out, like the editor's walks; AUDIT rebuilds what it touches
+				dug.add(next.entityId());
+				target = next;
+				tries.put(next.entityId(), SPOTS - 1);
+				BlockPos at = BlockPos.containing(next.x(), next.y(), next.z());
+				walk = ctx.walker.walkTo(at.getX(), at.getY(), at.getZ(), digWalk());
+				ticks = 0;
+				arrivedTicks = 0;
+				return Status.RUNNING;
+			}
 			if (spot == null) {
 				tries.put(next.entityId(), SPOTS); // no cell in reach of it: give up on it
 				Drops.abandon(next.entityId());
@@ -85,6 +99,14 @@ public final class Collector implements Activity {
 			return finish();
 		}
 		return Status.RUNNING;
+	}
+
+	private Walker.Options digWalk() {
+		Set<com.zenith.mc.block.Block> scaffold = new java.util.LinkedHashSet<>();
+		scaffold.add(com.zenith.mc.block.BlockRegistry.DIRT);
+		com.zenith.mc.block.Block filler = Hands.block(ctx.task.filler);
+		if (filler != null) scaffold.add(filler);
+		return new Walker.Options(Mode.BALANCED, true, true, false, false, Set.copyOf(scaffold), Set.of(), false, 10_000, true);
 	}
 
 	/**
@@ -184,6 +206,24 @@ public final class Collector implements Activity {
 		if (left.isEmpty()) LOG.info("Collector: {} drops taken, none left", taken);
 		else LOG.warn("Collector: {} drops taken, {} left behind: {}", taken, left.size(), left);
 		return Status.DONE;
+	}
+
+	/**
+	 * Map columns (keys) holding a drop left behind under a block of the same column: with airplace a block can float
+	 * over a drop lying in a one-high gap, out of every standing cell's reach. The column has to be cleared to get it.
+	 */
+	public java.util.Set<Integer> trappedColumns() {
+		java.util.Set<Integer> out = new java.util.HashSet<>();
+		var cell = ctx.cell;
+		for (WorldView.Drop d : WorldView.drops(min, max)) {
+			if (wanted != null && !wanted.contains(Hands.id(d.item()))) continue;
+			int x = (int) Math.floor(d.x()), y = (int) Math.floor(d.y()), z = (int) Math.floor(d.z());
+			if (!cell.sampled(x, z)) continue;
+			boolean covered = false;
+			for (int up = 1; up <= 4 && !covered; up++) covered = Hands.solid(x, y + up, z);
+			if (covered) out.add(plugin.kelvinlby.mapartist.build.plan.MapGeometry.key(cell.pixelX(x), cell.pixelY(z)));
+		}
+		return out;
 	}
 
 	/** Drops in the box still lying there (after {@link #tick} finished): what COLLECT left behind. */

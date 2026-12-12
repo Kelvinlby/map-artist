@@ -28,7 +28,7 @@ public interface TaskRunner {
 
 	/** build-state-machine.md §9, {@code status.task}. */
 	record TaskStatus(String id, String state, int trip, int trips, int load, int loads, int holdRow,
-					  int pixelsVerified, int defects, Integer mapId, Paused paused) {}
+					  int pixelsVerified, int defects, Integer mapId, Paused paused, long metersWalked) {}
 
 	record Paused(String reason, String item) {}
 

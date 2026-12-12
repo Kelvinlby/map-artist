@@ -14,6 +14,7 @@ import plugin.kelvinlby.mapartist.BuildConstants;
 import plugin.kelvinlby.mapartist.MapArtistPlugin;
 import plugin.kelvinlby.mapartist.build.BuildTask;
 import plugin.kelvinlby.mapartist.build.TaskRunner;
+import plugin.kelvinlby.mapartist.build.Yard;
 import plugin.kelvinlby.mapartist.build.io.MapView;
 import plugin.kelvinlby.mapartist.config.ConfigStore;
 import plugin.kelvinlby.mapartist.module.MapArtistModule;
@@ -43,16 +44,19 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * The wire format is specified in {@code protocol/agent-api.md} at the repo root; keep the two in step.
  * Every route needs {@code Authorization: Bearer <api.token>}.
  * <ul>
- *   <li>{@code GET /v1/info} - protocol version and agent identity</li>
- *   <li>{@code GET /v1/status} - runtime state snapshot</li>
- *   <li>{@code GET /v1/settings}, {@code PUT /v1/settings} - website-editable settings, saved immediately</li>
- *   <li>{@code PUT /v1/task}, {@code DELETE /v1/task}, {@code POST /v1/task/release-control} - the build task</li>
- *   <li>{@code GET /v1/events} - Server-Sent Events stream of status, settings and task events</li>
+ *   <li>{@code GET /v2/info} - protocol version and agent identity</li>
+ *   <li>{@code GET /v2/status} - runtime state snapshot</li>
+ *   <li>{@code GET /v2/settings}, {@code PUT /v2/settings} - website-editable settings, saved immediately</li>
+ *   <li>{@code PUT /v2/task}, {@code DELETE /v2/task}, {@code POST /v2/task/release-control}, {@code GET /v2/task/map} - the build task</li>
+ *   <li>{@code GET /v2/events} - Server-Sent Events stream of status, settings and task events</li>
  * </ul>
+ * No route carries a world coordinate: the platform lives only in the local config ({@link plugin.kelvinlby.mapartist.build.Yard}).
  */
 public final class AgentApiServer {
     /** Major version of the wire protocol. Bump on any incompatible change, together with the spec and the website. */
-    public static final int PROTOCOL_VERSION = 1;
+    public static final int PROTOCOL_VERSION = 2;
+    /** URL prefix of this protocol version. */
+    private static final String P = "/v" + PROTOCOL_VERSION;
     private static final long EVENT_INTERVAL_MS = 1000;
     /** Task events kept per open stream before the oldest are dropped (a stuck client must not grow memory). */
     private static final int EVENT_QUEUE_LIMIT = 1000;
@@ -62,7 +66,7 @@ public final class AgentApiServer {
     private final ConfigStore store;
     private HttpServer server;
     private ExecutorService executor;
-    /** One queue of pending {@code event: task} lines per open {@code /v1/events} stream. */
+    /** One queue of pending {@code event: task} lines per open {@code /v2/events} stream. */
     private final Set<BlockingQueue<String>> streams = ConcurrentHashMap.newKeySet();
     /** The TaskRunner our listener is registered on; {@link MapArtistPlugin#TASKS} may be set after we start. */
     private TaskRunner listening;
@@ -76,17 +80,17 @@ public final class AgentApiServer {
         server = HttpServer.create(new InetSocketAddress(api.host, api.port), 0);
         executor = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(executor);
-        server.createContext("/v1/info", ex -> handle(ex, "GET", this::info));
-        server.createContext("/v1/status", ex -> handle(ex, "GET", e -> sendJson(e, 200, status().toString())));
-        server.createContext("/v1/settings", this::settings);
-        server.createContext("/v1/task/release-control", ex -> handle(ex, "POST", this::releaseControl));
-        server.createContext("/v1/task/map", ex -> handle(ex, "GET", this::taskMap));
-        server.createContext("/v1/task", this::task);
-        server.createContext("/v1/events", ex -> handle(ex, "GET", this::events));
+        server.createContext(P + "/info", ex -> handle(ex, "GET", this::info));
+        server.createContext(P + "/status", ex -> handle(ex, "GET", e -> sendJson(e, 200, status().toString())));
+        server.createContext(P + "/settings", this::settings);
+        server.createContext(P + "/task/release-control", ex -> handle(ex, "POST", this::releaseControl));
+        server.createContext(P + "/task/map", ex -> handle(ex, "GET", this::taskMap));
+        server.createContext(P + "/task", this::task);
+        server.createContext(P + "/events", ex -> handle(ex, "GET", this::events));
         server.createContext("/", ex -> handle(ex, null, e -> sendJson(e, 404, error("Not found"))));
         server.start();
         tasks(); // registers the task listener if the runner already exists
-        LOG.info("Agent API listening on http://{}:{}/v1/", api.host, api.port);
+        LOG.info("Agent API listening on http://{}:{}{}/", api.host, api.port, P);
     }
 
     public synchronized void stop() {
@@ -139,6 +143,11 @@ public final class AgentApiServer {
         handle(ex, "PUT", e -> {
             TaskRunner runner = tasks();
             if (runner == null) { noRunner(e); return; }
+            var platform = store.get().platform;
+            if (!platform.configured) {
+                sendJson(e, 503, error("No platform configured: fill in platform in plugins/map-artist/config.json"));
+                return;
+            }
             String body = new String(e.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             BuildTask task;
             try {
@@ -147,6 +156,7 @@ public final class AgentApiServer {
                 sendJson(e, 400, error(bad.getMessage()));
                 return;
             }
+            Yard.apply(task, platform);
             try {
                 runner.start(task);
             } catch (IllegalStateException busy) {
@@ -185,8 +195,9 @@ public final class AgentApiServer {
     }
 
     /**
-     * Parses a {@code PUT /v1/task} body and runs the cheap structural checks; the machine's VALIDATE state does the rest
-     * (§1). Gson maps an unknown enum constant to null, so enum settings are checked here.
+     * Parses a {@code PUT /v2/task} body and runs the cheap structural checks; the machine's VALIDATE state does the rest
+     * (§1). The site (cell, chests, stations, airplace) is not part of the request: {@link Yard#apply} fills it in from the
+     * config. Gson maps an unknown enum constant to null, so enum settings are checked here.
      */
     static BuildTask parseTask(String body) {
         BuildTask task = GSON.fromJson(body, BuildTask.class);
@@ -194,10 +205,7 @@ public final class AgentApiServer {
         if (task.taskId == null || task.taskId.isBlank()) throw new IllegalArgumentException("taskId is required");
         if (task.blueprint == null) throw new IllegalArgumentException("blueprint is required");
         task.blueprintBytes(); // throws IllegalArgumentException on bad base64 or length
-        if (task.platform == null) throw new IllegalArgumentException("platform is required");
         if (task.palette == null || task.palette.isEmpty()) throw new IllegalArgumentException("palette is required");
-        if (task.restockChests == null) throw new IllegalArgumentException("restockChests is required");
-        if (task.filler == null || task.filler.isBlank()) throw new IllegalArgumentException("filler is required");
         var s = task.settings;
         if (s == null) throw new IllegalArgumentException("settings must be an object (omit it for defaults)");
         if (s.recycle == null || s.onDefect == null || s.onMapLost == null || s.onPlayerAttack == null
@@ -283,6 +291,7 @@ public final class AgentApiServer {
         conn.addProperty("inQueue", proxy != null && proxy.isInQueue());
         conn.addProperty("queuePosition", proxy != null ? proxy.getQueuePosition() : 0);
         obj.add("connection", conn);
+        obj.addProperty("platform", store.get().platform.configured);
 
         obj.add("player", online ? player() : null);
         TaskRunner runner = tasks();
@@ -297,11 +306,7 @@ public final class AgentApiServer {
         p.addProperty("username", profile != null ? profile.getName() : null);
         var worldName = CACHE.getChunkCache().getWorldName();
         p.addProperty("dimension", worldName != null ? worldName.asString() : null);
-        var pc = CACHE.getPlayerCache();
-        p.addProperty("x", pc.getX());
-        p.addProperty("y", pc.getY());
-        p.addProperty("z", pc.getZ());
-        var self = pc.getThePlayer();
+        var self = CACHE.getPlayerCache().getThePlayer();
         p.addProperty("health", self != null ? self.getHealth() : null);
         p.addProperty("food", self != null ? self.getFood() : null);
         return p;

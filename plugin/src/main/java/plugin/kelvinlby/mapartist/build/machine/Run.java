@@ -45,6 +45,8 @@ final class Run {
 	State serviceReentry;
 	/** COLLECT was entered mid-EDIT because drops were getting old: go back to EDIT after it, not to AUDIT. */
 	boolean collectThenEdit;
+	/** COLLECT cleared columns over trapped drops this many times for the current load (at most 2). */
+	int uncoverRounds;
 
 	/** Sub-step of the current state, reset on every state change; ticks spent in it. */
 	int stage;
@@ -58,6 +60,8 @@ final class Run {
 	long pausedAtMs;
 	/** Ticks since the client came online (0 = not yet ticked since the join). */
 	long onlineTicks;
+	/** Last position counted into metersWalked; NaN after a gap. */
+	double walkX = Double.NaN, walkZ;
 
 	// trip scope (recomputed at NEXT_TRIP / resume)
 	Map<Integer, ColumnReq> req;

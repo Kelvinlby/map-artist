@@ -117,6 +117,7 @@ public final class ConfigStore {
         MapArtistConfig parsed = GSON.fromJson(json, MapArtistConfig.class);
         if (parsed == null) throw new JsonParseException("Config is empty");
         if (parsed.settings == null) parsed.settings = new MapArtistConfig.Settings();
+        if (parsed.platform == null) parsed.platform = new MapArtistConfig.Platform();
         return parsed;
     }
 

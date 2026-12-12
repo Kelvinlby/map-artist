@@ -8,8 +8,9 @@ package plugin.kelvinlby.mapartist.config;
  * <p>
  * Two kinds of settings live here:
  * <ul>
- *   <li>{@link #api} and {@link #agentId}: local to this machine. Only editable in the file; never changed over the API.</li>
- *   <li>{@link #settings}: what the website may read and replace through {@code /v1/settings}.</li>
+ *   <li>{@link #api}, {@link #agentId} and {@link #platform}: local to this machine. Only editable in the file; never
+ *   read or changed over the API.</li>
+ *   <li>{@link #settings}: what the website may read and replace through {@code /v2/settings}.</li>
  * </ul>
  */
 public class MapArtistConfig {
@@ -18,7 +19,30 @@ public class MapArtistConfig {
 
     public final Api api = new Api();
 
+    /** This agent's map-art platform (doc/platform.md). Local: never sent over the API, so coordinates stay on this machine. */
+    public Platform platform = new Platform();
+
     public Settings settings = new Settings();
+
+    /**
+     * The fixed site every task of this agent is built on: the map cell, its floor, and the station yard derived from them
+     * (doc/platform.md §2, {@code build.Yard}). Only edited in the file, with ZenithProxy stopped.
+     */
+    public static class Platform {
+        /** False until the fields below describe a built platform; the agent refuses tasks while false. */
+        public boolean configured = false;
+        /** Map cell: the map covers X [128a-64, 128a+63], Z [128b-64, 128b+63]. */
+        public int a = 0;
+        public int b = 0;
+        /** Y of the floor block (the ground, or a platform of any block); stations stand on {@code groundY + 1}. */
+        public int groundY = -61;
+        /** Airplace every block on an untouched floor (the server must allow placing against air): four levels above it. */
+        public boolean airplace = false;
+        /** The xp bath of doc/platform.md §3 is built (feet block {@code (128a-3, groundY+1, 128b+76)}). */
+        public boolean xpBath = false;
+        /** Filler item for supports and references; restock chest R0 holds it. */
+        public String filler = "minecraft:cobblestone";
+    }
 
     public static class Api {
         /** Bind address. Keep on localhost unless the website runs on another machine and the port is protected (firewall, VPN, tunnel). */
