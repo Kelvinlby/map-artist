@@ -140,11 +140,12 @@ final class Run {
 			plugin.kelvinlby.mapartist.build.io.Drops.restore(record.drops);
 		}
 		if (record.task != null && record.task.settings != null) {
-			int reserve = record.task.settings.toolReserve;
-			// every mining, the walker's too, keeps tools above the reserve (I4)
+			int worn = plugin.kelvinlby.mapartist.build.io.Inventory.wornAt(record.task.settings.toolReserve);
+			// every mining, the walker's too, keeps tools above the reserve with a burst's margin (I4); a worn tool goes
+			// to the xp bath at once (ServiceLayer TOOL_CRITICAL)
 			plugin.kelvinlby.mapartist.interact.Tools.allowed = st -> {
 				int d = plugin.kelvinlby.mapartist.build.io.Items.durability(st);
-				return d < 0 || d > reserve;
+				return d < 0 || d > worn;
 			};
 		}
 		if (record.task != null && record.task.palette != null)
