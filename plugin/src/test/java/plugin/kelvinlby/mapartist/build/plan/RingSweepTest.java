@@ -63,6 +63,27 @@ class RingSweepTest {
 	}
 
 	@Test
+	void grassIsMinedBeforeABlockGoesOnIt() {
+		BuildPlanner p = new BuildPlanner(MapSim.blueprint("random", 1), MapSim.palette(), MapSim.FILLER);
+		String white = MapSim.palette().get(8), grass = "minecraft:grass_block";
+		// on the ground: a placed grass block at level 2 under a column raised to level 3 comes out first
+		Surface s = new Surface(2, 1, List.of("minecraft:dirt", grass, grass));
+		BuildPlanner.Ops ops = p.columnOps(s, new ColumnReq(3, 8));
+		assertEquals(1, ops.mined().size());
+		assertEquals(2, ops.places().size());
+		// the ground's own grass at level 1 stays (it is the platform, not a chest's block)
+		ops = p.columnOps(new Surface(1, 1, List.of("minecraft:dirt", grass)), new ColumnReq(2, 8));
+		assertEquals(0, ops.mined().size());
+		// with airplace: a grass block right under the new one comes out, one further down stays
+		p.airplace(true);
+		ops = p.columnOps(new Surface(1, 1, List.of("minecraft:air", grass)), new ColumnReq(2, 8));
+		assertEquals(1, ops.mined().size());
+		assertEquals(List.of(white), ops.places());
+		ops = p.columnOps(new Surface(0, 1, List.of(grass)), new ColumnReq(2, 8));
+		assertEquals(0, ops.mined().size());
+	}
+
+	@Test
 	void nothingIsLeftAfterTheRecoveryPass() {
 		BuildPlanner p = new BuildPlanner(MapSim.blueprint("dither", 2), MapSim.palette(), MapSim.FILLER);
 		MapSim.World w = new MapSim.World(MapSim.palette());
