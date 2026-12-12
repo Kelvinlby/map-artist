@@ -179,6 +179,7 @@ final class PreparePhase {
 				chests.add(t.dumpChest);
 				r.transfers = new ArrayList<>();
 				for (BlockPos c : chests) r.transfers.add(new AbstractMap.SimpleEntry<>(c, Map.of()));
+				r.transfers = new ArrayList<>(Game.tour(r.transfers));
 				r.transferIndex = 0;
 				r.stage = 1;
 			}

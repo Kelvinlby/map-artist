@@ -74,11 +74,12 @@ The machine runs on `ClientBotTick`, which ZenithProxy only posts while **no pla
 | slot | content |
 |---|---|
 | offhand | totem. ZenithProxy `AutoTotem` (priority 13000) keeps it filled from the inventory if a spare is carried |
-| hotbar 0 | pickaxe. Optional tools (axe, shovel, shears) go in hotbar 1–3 if `settings.tools` lists them (§8) |
+| hotbar 0–2 | the kit: pickaxe (required), shovel, axe. Each block is mined with whichever mines it fastest (dirt, grass, clay: shovel; planks, logs, mushroom blocks: axe), never with a tool at `toolReserve` |
+| hotbar 3 | one extra tool if `settings.tools` lists one (shears, a hoe...; §8) |
 | (optional) 2 slots | shulker boxes used as palettes (`settings.shulkers = 2`, recommended, §8) |
 | hotbar 7 | food, one stack |
 | hotbar 8 | **the map** (the task's `map_id`) |
-| the other 33 slots | blocks (minus one per optional tool or spare carried) |
+| the other 30 slots (main inventory, hotbar 4–6) | blocks (minus one for a spare pickaxe) |
 
 Invariants. The machine checks them every tick, and breaking one is an event (§6).
 
@@ -150,7 +151,7 @@ stateDiagram-v2
 | `PREPARE.LOCK_CONTROL` | turns ControlLock on. A controller already connected is moved to spectator (`ServerSession.transferToSpectator()`; a client older than 1.20.6 cannot be transferred and is disconnected with a message) | when no controller is left |
 | `PREPARE.GUARD_MODULES` | saves and changes ZenithProxy modules for the task: `AutoMend` off (it would move the pickaxe into the offhand and take the totem's place); `AutoEat` on with `hungerThreshold = 6` as an emergency net only (the machine eats on its own schedule, §6.3); `AutoTotem` on; `AutoRespawn` on; **`AntiAFK` off** for the whole task, together with every other module that moves, looks, swings or switches items on its own (`SpawnPatrol`...): no anti-AFK action may run while the bot works. It is switched back on only while the task is `PAUSED` and idle (2b2t's AFK kick), and off again on resume | |
 | `PREPARE.DUMP_INVENTORY` | walks to `dumpChest` and deposits everything not part of the layout (§3). Records what it deposited (for `RESTORE`) | dump chest full → `FAILED` |
-| `PREPARE.EQUIP` | from `dumpChest`: pickaxe (and listed tools) with the most durability, a totem into the offhand. From `foodChest`: one stack of food | none available → `FAILED` |
+| `PREPARE.EQUIP` | from `dumpChest`: the pickaxe, shovel and axe with the most durability (and the extra tool), a totem into the offhand. From `foodChest`: one stack of food | no pickaxe or totem → `PAUSED(supply)`; no shovel or axe → a warning, the task runs without it |
 | `PREPARE.FETCH_MAP` | one `minecraft:map` from its restock chest into hotbar 8 | out → `PAUSED(supply: map)` |
 | `PREPARE.PLAN` | runs BuildPlanner (§5.1). This is the agent-level plan of its own task (CLAUDE.md rule 6); the website only decides which task this agent gets. **Stock check:** computes the peak stock needed per color by a dry run of this same executor with full recycling, and checks it against the restock chests. It also checks tools and totems. Every shortfall is sent to the website as a supply request now, not when the bot runs into it | |
 | `PREPARE.CREATE_MAP` | walks to the lane's first standing block (inside the cell), selects hotbar 8 holding **exactly one** empty map (with more, the new map lands in another slot) and uses it, then deselects at once. Records the new `map_id` from the item's `map_id` component and waits for its first `ClientboundMapItemDataPacket` | not overworld or not inside the cell → abort (the map would bind elsewhere) |
@@ -170,7 +171,7 @@ stateDiagram-v2
 * `rows`: its standing rows `k … k+m−1`;
 * `req`: the static world the trip needs, as `position → (surface height, map color or ANY)`.
 
-`inventory_plan` then splits a trip's edits into **loads** that fit the 33 block slots, ordered along the arc.
+`inventory_plan` then splits a trip's edits into **loads** that fit the 30 block slots, ordered along the arc.
 
 The plan is deterministic, so it is recomputed on resume rather than stored. Only the trip and load index are stored, and on resume even those yield to the map bytes (§7).
 
@@ -213,6 +214,9 @@ VERIFY             §5.6
      * In simulation, burying scarce colors as hidden supports drained their stock and stalled tight-stock builds.
   3. Place the color block last.
   * For `ANY` (reference) columns, just add or remove blocks until the surface is at `h`.
+* **Tools:** each block is mined with the fastest kit tool (pickaxe, shovel, axe; §3) not worn down to `toolReserve`.
+* **Instant breaks:** when the held tool breaks the block in one tick (Efficiency V diamond on grass, dirt, clay, leaves, netherrack, nylium, packed ice; netherite on more), up to `settings.instantBreaks` (default 3) blocks go in the same tick: the current one, then lower blocks of the same column, then the tops of the next columns of the load, each in reach and in sight with the same tool. Each extra break is its own `START_DESTROY_BLOCK`, numbered from ZenithProxy's block-prediction sequence so the server's acks stay in step. A break the server refuses is simply mined again when its column comes up.
+* **Rollbacks:** a change counts once the chunk cache shows it; the editor goes straight on and keeps the block on a watch list for 2 s. A block the server puts back (lag, an anticheat setback) in the column being edited needs nothing, since every step is re-derived from the world; one in a column already finished queues that column again (at most 3 times, then `AUDIT`). A load is not done until its watch list is empty.
 * **Place against the face below:** every placement clicks the **UP face of the block underneath**. This keeps logs upright (`axis=y`, the "top" map color, map-color-table.md §3) and slabs as bottom slabs. It also means gravity blocks (sand, gravel, concrete powder) are always placed on support.
 * **Never place** a block whose map color is `NONE` (glass, panes, torches...). The map looks straight through it, so it does not count as height.
 * **Mining dead columns (recycling):** a column no later standing row needs is "dead". `settings.recycle`:
@@ -323,7 +327,8 @@ Safe points:
 | **Tool low, mending** | `durability − need(next load) < toolReserve`, where `need = blocks to mine × 1/(unbreaking+1)` | `DUE_AT_DEPOT` | §6.4 xp bath |
 | **Tool low, no mending** | same test | `DUE_AT_DEPOT` | §6.4 swap at `dumpChest` |
 | **Tool critical** | `durability ≤ toolReserve` during `EDIT` | `DUE_NOW` | stop mining. Mending: xp bath. Otherwise: swap. Then return to the same column |
-| **Tool missing** | not in hotbar 0 (broke, dropped) | `DUE_NOW` | fetch one from `dumpChest` |
+| **Tool missing** | no pickaxe in hotbar 0 (broke, dropped) | `DUE_NOW` | fetch one from `dumpChest` |
+| **Shovel or axe low or missing** | the same look-ahead test, or not in its slot | `DUE_AT_DEPOT` | with the pickaxe's service: mend or swap. None in `dumpChest`, or only worn ones: a warning, and no retry for 10 min. Never critical: the editor stops using a tool at `toolReserve` and mines with the next fastest |
 | **XP bath gives nothing** | lever on, no durability gain for 5 s | — | turn the lever off. If a non-mending or spare tool is in `dumpChest`, swap; otherwise `PAUSED(xp bath empty)` |
 | **XP bath lever missing** | no lever at `xpBath` or the block above | — | warn; treat like an empty bath |
 | **Lever left on** | the lever at `xpBath` is `powered=true` while the bot is not mending (after an abort, a disconnect or a restart) | `DUE_NOW` when the bot is within reach, else `DUE_AT_DEPOT` | walk there and turn it off. Bottles thrown at an empty spot are wasted |
@@ -360,9 +365,9 @@ Safe points:
 
 * **Mending tool:** each XP point repairs 2 durability (`mending.json`, `repair_with_xp × 2`). Mending picks a random damaged equipped mending item. Keep armor unenchanted or undamaged so the XP goes to the tool.
   1. Walk to `xpBath` (feet in that block). Find the lever: the block at `xpBath`, else the one above it. If neither is a lever, see §6.2.
-  2. Select the tool (hotbar 0). The XP goes to damaged equipped mending items, and the main hand counts.
+  2. Select a tool. The XP goes to damaged equipped mending items, and the main hand counts; the offhand holds the totem, so only the held tool mends. One visit mends every damaged mending kit tool (pickaxe, shovel, axe) in turn, the lever left on between them.
   3. If the lever's state is `powered=false`, right-click it (`BlockPlacer.use`) and wait until the chunk cache shows `powered=true`. If it already reads `powered=true`, leave it: a second click would turn it off.
-  4. Stay until the tool is at full durability, or until 5 s pass with no gain.
+  4. Stay until the tool is at full durability, or until 5 s pass with no gain; then the next tool.
   5. **Turn the lever off** (right-click until `powered=false`) before leaving. This also applies when mending is cut short: any `EMERGENCY` that makes the bot leave the bath first turns the lever off if it is in reach, and otherwise records `leverOn` in `task.json` so the "lever left on" need (§6.2) turns it off later.
   Always mend to full: the trip to the bath costs more than the bath.
 * **Non-mending tool:** at `dumpChest`, put the worn tool back and take the one with the most durability. With `settings.spareTool = true` the bot carries one spare (1 slot fewer for blocks). It then swaps on the spot, and refetches at the next depot stop that passes `dumpChest`.

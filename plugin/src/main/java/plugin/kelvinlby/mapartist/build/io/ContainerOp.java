@@ -71,6 +71,8 @@ abstract class ContainerOp implements Containers.Transfer {
 	// walk
 	private List<BlockPos> spots;
 	private int spotIndex;
+	/** Walking toward the container's column because it is out of view (its chunk not loaded): no stand spots yet. */
+	private boolean approaching;
 	private CompletableFuture<Walker.Result> walk;
 	private WalkPlanner.Goal walkGoal;
 	private boolean walkDefault;
@@ -262,8 +264,35 @@ abstract class ContainerOp implements Containers.Transfer {
 			fail("no walker");
 			return;
 		}
+		if (approaching) {
+			if (phaseTicks % 10 == 0) {
+				List<BlockPos> s = Containers.standSpots(pos);
+				if (!s.isEmpty()) {
+					stopWalk();
+					approaching = false;
+					spots = s;
+					spotIndex = 0;
+					return;
+				}
+			}
+			if (walk != null && walk.isDone()) {
+				walk = null;
+				approaching = false;
+				spots = Containers.standSpots(pos);
+				spotIndex = 0;
+			}
+			return;
+		}
 		if (walk == null) {
 			if (spots == null) spots = Containers.standSpots(pos);
+			if (spots.isEmpty() && WalkWorld.current().state(pos.x(), pos.y(), pos.z()) < 0) {
+				// Out of view (e.g. a restock chest seen from the band): walk toward its column until the blocks around
+				// it are loaded and stand spots can be picked
+				approaching = true;
+				walk = w.walkTo(new WalkPlanner.Goal(pos.x(), null, pos.z()),
+					new Walker.Options(Mode.BALANCED, false, false, true, true, java.util.Set.of(), java.util.Set.of(), false, 15_000, false));
+				return;
+			}
 			Walker.Options opts = walkDefault
 				? new Walker.Options(Mode.BALANCED, true, true, true, true, Walker.Options.DEFAULT_SCAFFOLD, java.util.Set.of(), false, 15_000, false)
 				: new Walker.Options(Mode.BALANCED, false, false, true, true, java.util.Set.of(), java.util.Set.of(), false, 15_000, false);

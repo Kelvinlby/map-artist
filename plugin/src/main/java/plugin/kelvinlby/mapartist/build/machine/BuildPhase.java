@@ -188,7 +188,7 @@ final class BuildPhase {
 					BlockPos chest = t.restockChests.getOrDefault(item, t.dumpChest);
 					byChest.computeIfAbsent(chest, c -> new LinkedHashMap<>()).put(item, carried - keepN);
 				}
-				r.transfers = new ArrayList<>(byChest.entrySet());
+				r.transfers = new ArrayList<>(Game.tour(byChest.entrySet()));
 				r.transferIndex = 0;
 				r.stage = 1;
 			}
@@ -215,6 +215,7 @@ final class BuildPhase {
 				// the same load (an edit ran out) only takes the extra items
 				Map<String, Integer> want = new LinkedHashMap<>(r.loadStocked ? Map.of() : r.load.withdraw());
 				r.extraWithdraw.forEach((k, v) -> want.merge(k, v, Integer::sum));
+				if (!r.loadStocked) topUpColors(r, want);
 				Map<BlockPos, Map<String, Integer>> byChest = new LinkedHashMap<>();
 				for (Map.Entry<String, Integer> e : want.entrySet()) {
 					int need = e.getValue();
@@ -226,7 +227,7 @@ final class BuildPhase {
 					}
 					byChest.computeIfAbsent(chest, c -> new LinkedHashMap<>()).put(e.getKey(), need);
 				}
-				r.transfers = new ArrayList<>(byChest.entrySet());
+				r.transfers = new ArrayList<>(Game.tour(byChest.entrySet()));
 				r.transferIndex = 0;
 				r.stage = 3;
 			}
@@ -244,10 +245,17 @@ final class BuildPhase {
 				if (a instanceof Containers.Result res) PreparePhase.recordContents(r, tr.getKey(), res.contents());
 				if (s == Status.FAILED) {
 					String missing = a.missingItem();
-					if (missing != null && r.load.withdraw().getOrDefault(missing, 0) > 0) {
+					if (missing != null && (r.load.withdraw().getOrDefault(missing, 0) > 0 || r.extraWithdraw.containsKey(missing))) {
 						// this load needs it (§6.2 restock chest empty): wait for supply
 						r.pause("supply: " + missing, missing);
 						return;
+					}
+					for (String item : tr.getValue().keySet()) {
+						if (r.extraWithdraw.containsKey(item)) {
+							// an edit stopped for want of it: going back to the band without it would only stop again
+							r.pause("restock: " + a.failure(), null);
+							return;
+						}
 					}
 					r.warn("withdraw failed: " + a.failure(), tr.getValue());
 				}
@@ -266,6 +274,36 @@ final class BuildPhase {
 				r.lastSupply = shortfall;
 				r.go(State.TO_BAND);
 			}
+		}
+	}
+
+	/**
+	 * A net under the planner's withdrawal, which comes from a snapshot of the band that may be stale (taken out of view,
+	 * or before a resume): every column of the load needs at most one block of its own color, so each color is topped up
+	 * to the number of the load's columns wanting it (bounded by the chest), while the block slots allow.
+	 */
+	private static void topUpColors(Run r, Map<String, Integer> want) {
+		BuildTask t = r.record.task;
+		Map<String, Integer> gross = new java.util.TreeMap<>();
+		for (ColumnEdit e : r.load.edits()) {
+			if (e.dead() || e.want().any()) continue;
+			String item = t.palette.get(e.want().color());
+			if (item != null) gross.merge(item, 1, Integer::sum);
+		}
+		Map<String, Integer> after = new HashMap<>(Inventory.blocks());
+		want.forEach((k, v) -> after.merge(k, v, Integer::sum));
+		int slots = 0;
+		for (int n : after.values()) slots += (n + BuildPlanner.STACK - 1) / BuildPlanner.STACK;
+		for (Map.Entry<String, Integer> e : gross.entrySet()) {
+			String item = e.getKey();
+			int have = after.getOrDefault(item, 0), add = e.getValue() - have;
+			Integer inChest = r.chestStock.get(item);
+			if (inChest != null) add = Math.min(add, inChest - want.getOrDefault(item, 0));
+			if (add <= 0) continue;
+			int extraSlots = (have + add + BuildPlanner.STACK - 1) / BuildPlanner.STACK - (have + BuildPlanner.STACK - 1) / BuildPlanner.STACK;
+			if (slots + extraSlots > BuildPlanner.BLOCK_SLOTS - 2) continue;
+			slots += extraSlots;
+			want.merge(item, add, Integer::sum);
 		}
 	}
 
@@ -318,7 +356,10 @@ final class BuildPhase {
 		} else if (s == Status.FAILED) {
 			Activity a = r.finished;
 			if (a instanceof ColumnEditor ed) r.pending = ed.remaining();
-			if (a.missingItem() != null) {
+			if (a.missingItem() != null && r.missingRuns.merge(a.missingItem(), 1, Integer::sum) >= 3) {
+				// back to the depot for it twice this trip and still short: wait for supply instead of going round
+				r.pause("supply: " + a.missingItem(), a.missingItem());
+			} else if (a.missingItem() != null) {
 				r.extraWithdraw.merge(a.missingItem(), BuildPlanner.STACK, Integer::sum);
 				r.go(State.SERVICE_STOP); // back to the depot, then the rest of the load
 			} else if (a.failure() != null && a.failure().contains("inventory full")) {

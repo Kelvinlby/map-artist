@@ -17,25 +17,83 @@ import static com.zenith.Globals.CACHE;
 
 /**
  * The bot's own inventory, read from ZenithProxy's inventory cache (container 0, slots 9..45; 36..44 hotbar, 45 offhand).
- * Layout (build-state-machine.md §3): hotbar 0 pickaxe, 1..3 optional tools, 7 food, 8 the map, offhand totem.
+ * Layout (build-state-machine.md §3): hotbar 0 pickaxe, 1 shovel, 2 axe, 3 an optional extra tool, 7 food, 8 the map,
+ * offhand totem.
  * Moves within the inventory go through {@link Containers#arrange}.
  * <p>
  * While a block container is open, ZenithProxy keeps the player's slots in the open container (its bottom 36 slots) and
  * copies them back to container 0 only on close; {@link #stack} reads them from wherever they are current.
  */
 public final class Inventory {
-	public static final int PICKAXE = 36, FOOD = 43, MAP = 44, OFFHAND = 45;
+	public static final int PICKAXE = 36, SHOVEL = 37, AXE = 38, EXTRA_TOOL = 39, FOOD = 43, MAP = 44, OFFHAND = 45;
+
+	/**
+	 * The kit's three tools, each with its own hotbar slot. Only the pickaxe is required (no task without one); a
+	 * missing shovel or axe only makes the blocks it is for slower to mine.
+	 */
+	public enum Tool {
+		PICKAXE(Inventory.PICKAXE, "pickaxe", true), SHOVEL(Inventory.SHOVEL, "shovel", false), AXE(Inventory.AXE, "axe", false);
+
+		public final int slot;
+		/** Supply / log name. */
+		public final String label;
+		public final boolean required;
+
+		Tool(int slot, String label, boolean required) {
+			this.slot = slot;
+			this.label = label;
+			this.required = required;
+		}
+
+		/** Hotbar index 0..8 of the slot. */
+		public int hotbar() {
+			return slot - HOTBAR;
+		}
+
+		/** Whether an item id is this kind of tool (any material). */
+		public boolean is(String itemId) {
+			return switch (this) {
+				case PICKAXE -> Items.pickaxe(itemId);
+				case SHOVEL -> Items.shovel(itemId);
+				case AXE -> Items.axe(itemId);
+			};
+		}
+
+		/** The tool kind of an item id, or null. */
+		public static Tool of(String itemId) {
+			for (Tool t : values()) if (t.is(itemId)) return t;
+			return null;
+		}
+
+		/** Durability left on the tool in its slot, or -1 when the slot does not hold one. */
+		public int durability() {
+			ItemStack s = stack(slot);
+			if (s == null || !is(Items.id(s))) return -1;
+			return Items.durability(s);
+		}
+
+		public boolean mending() {
+			ItemStack s = stack(slot);
+			return s != null && is(Items.id(s)) && Items.mending(s);
+		}
+
+		/** Max durability of the tool in its slot, -1 when none. */
+		public int maxDurability() {
+			ItemStack s = stack(slot);
+			return s == null || !is(Items.id(s)) ? -1 : Items.maxDamage(s);
+		}
+	}
 	/** First and last main-inventory slot, first hotbar slot. */
 	public static final int MAIN_START = 9, MAIN_END = 35, HOTBAR = 36;
 
 	private Inventory() {}
 
-	/** The 33 block slots of §3: main inventory 9..35 and hotbar 1..6, main inventory first. */
+	/** The 30 block slots of §3: main inventory 9..35 and hotbar 4..6, main inventory first. */
 	public static int[] blockSlots() {
-		int[] s = new int[33];
+		int[] s = new int[30];
 		int n = 0;
 		for (int i = MAIN_START; i <= MAIN_END; i++) s[n++] = i;
-		for (int i = HOTBAR + 1; i <= HOTBAR + 6; i++) s[n++] = i;
+		for (int i = HOTBAR + 4; i <= HOTBAR + 6; i++) s[n++] = i;
 		return s;
 	}
 
@@ -97,7 +155,7 @@ public final class Inventory {
 		return n;
 	}
 
-	/** Slots free for blocks (33 minus used, minus optional tools/spares): empty slots among {@link #blockSlots()}. */
+	/** Slots free for blocks (30 minus used, minus spares): empty slots among {@link #blockSlots()}. */
 	public static int freeBlockSlots() {
 		int n = 0;
 		for (int s : blockSlots()) if (stack(s) == null) n++;
@@ -106,14 +164,7 @@ public final class Inventory {
 
 	/** Durability left on the pickaxe in hotbar 0, or -1 when there is none. */
 	public static int toolDurability() {
-		ItemStack s = stack(PICKAXE);
-		if (s == null || !Items.pickaxe(Items.id(s))) return -1;
-		return Items.durability(s);
-	}
-
-	public static boolean toolHasMending() {
-		ItemStack s = stack(PICKAXE);
-		return s != null && Items.pickaxe(Items.id(s)) && Items.mending(s);
+		return Tool.PICKAXE.durability();
 	}
 
 	public static boolean totemInOffhand() {

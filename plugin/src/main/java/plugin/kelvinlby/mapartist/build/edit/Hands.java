@@ -28,8 +28,8 @@ import static com.zenith.Globals.INVENTORY;
 import static com.zenith.feature.player.World.getBlockStateId;
 
 /**
- * What the edit steps share: item ids, the hotbar slots blocks may use (never the pickaxe 0, the food 7 or the map 8,
- * nor a tool slot), held-item switches, line of sight and standing height. Runs on the client tick thread.
+ * What the edit steps share: item ids, the hotbar slots blocks may use (4..6: never a tool slot 0..3, the food 7 or
+ * the map 8), held-item switches, line of sight and standing height. Runs on the client tick thread.
  */
 final class Hands {
 	/** Input priority of edit clicks: one above the walker, so a click wins over the walker's hold keys in the same tick. */
@@ -100,12 +100,9 @@ final class Hands {
 		};
 	}
 
-	/** Hotbar indexes a block may go into: 1..3 beyond the configured tools, 4..6, never holding a protected item. */
+	/** Hotbar indexes a block may go into: 4..6 (0..2 are the kit's pickaxe, shovel and axe, 3 the extra tool). */
 	static int[] blockHotbar(List<String> tools) {
-		int first = 1 + Math.min(3, tools == null ? 0 : tools.size());
-		int[] out = new int[FOOD_HOTBAR - first];
-		for (int i = 0; i < out.length; i++) out[i] = first + i;
-		return out;
+		return new int[] {4, 5, 6};
 	}
 
 	private static boolean usable(int hotbar, List<String> tools) {

@@ -2,14 +2,18 @@ package plugin.kelvinlby.mapartist.build.service;
 
 import plugin.kelvinlby.mapartist.build.Activity;
 import plugin.kelvinlby.mapartist.build.BuildContext;
-import plugin.kelvinlby.mapartist.build.io.Inventory;
+import plugin.kelvinlby.mapartist.build.io.Inventory.Tool;
 import plugin.kelvinlby.mapartist.build.io.WorldView;
-import plugin.kelvinlby.mapartist.interact.Hotbar;
 import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
+
+import java.util.ArrayDeque;
+import java.util.EnumMap;
+import java.util.Map;
 
 /**
  * Mending at the xp bath (build-state-machine.md §6.4): feet in {@code xpBath}, lever at {@code xpBath} or the block
- * above, pickaxe selected, lever switched on only if it reads off, stay until full durability or 5 s without gain, and
+ * above, lever switched on only if it reads off; then each damaged mending kit tool (pickaxe, shovel, axe) is held in
+ * turn - mending only repairs the held item (the offhand keeps the totem) - until it is full or 5 s pass without gain;
  * the lever ALWAYS switched off before leaving. {@code record.leverOn} is set before the first
  * click and cleared once the lever reads off. Finishes DONE after the lever is off; {@link #gained()} and
  * {@link #leverMissing()} tell the caller whether the bath worked (else it swaps the tool).
@@ -19,7 +23,7 @@ import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
 public final class Mend implements Activity {
 	private static final long NO_GAIN_MILLIS = 5_000;
 
-	private enum Phase { WALK, FIND, SELECT, ON, MEND, OFF, DONE }
+	private enum Phase { WALK, FIND, NEXT, SELECT, ON, MEND, OFF, DONE }
 
 	private final BuildContext ctx;
 	private final ServiceLayer service;
@@ -28,7 +32,11 @@ public final class Mend implements Activity {
 	private Activity walk;
 	private BlockPos lever;
 	private final Toggle toggle = new Toggle();
-	private int best = -1, startDurability = -1;
+	private final ArrayDeque<Tool> queue = new ArrayDeque<>();
+	private Tool tool;
+	private int best = -1;
+	/** Per tool held here: durability when it was first selected, and the best seen. */
+	private final Map<Tool, int[]> seen = new EnumMap<>(Tool.class);
 	private long lastGain;
 	private boolean leverMissing;
 	private String failure;
@@ -65,9 +73,10 @@ public final class Mend implements Activity {
 		this.mend = mend;
 	}
 
-	/** True when the tool gained durability here. */
+	/** True when any tool gained durability here. */
 	public boolean gained() {
-		return startDurability >= 0 && best > startDurability;
+		for (int[] v : seen.values()) if (v[1] > v[0]) return true;
+		return false;
 	}
 
 	/** True when no lever was found at the bath. */
@@ -111,19 +120,39 @@ public final class Mend implements Activity {
 					phase = Phase.DONE;
 					return Status.DONE;
 				}
-				phase = mend ? Phase.SELECT : Phase.OFF;
+				if (mend) {
+					for (Tool t : Tool.values()) {
+						int d = t.durability(), max = t.maxDurability();
+						if (d >= 0 && t.mending() && max > 0 && d < max) queue.add(t);
+					}
+				}
+				phase = queue.isEmpty() ? Phase.OFF : Phase.NEXT;
 				toggle.reset();
+				return Status.RUNNING;
+			}
+			case NEXT -> {
+				tool = queue.poll();
+				if (tool == null) {
+					toggle.reset();
+					phase = Phase.OFF;
+				} else {
+					phase = Phase.SELECT;
+				}
 				return Status.RUNNING;
 			}
 			case SELECT -> {
 				Hands.still(this);
-				if (Inventory.toolDurability() < 0) {
-					phase = Phase.OFF;
+				if (tool.durability() < 0) {
+					phase = Phase.NEXT;
 					return Status.RUNNING;
 				}
-				if (Hands.select(this, Hands.PICKAXE)) {
-					phase = Phase.ON;
-					startDurability = best = Inventory.toolDurability();
+				if (Hands.select(this, tool.hotbar())) {
+					best = tool.durability();
+					seen.putIfAbsent(tool, new int[] {best, best});
+					lastGain = System.currentTimeMillis();
+					// the lever stays on from one tool to the next
+					phase = Boolean.TRUE.equals(WorldView.leverPowered(lever)) && ctx.record.leverOn ? Phase.MEND : Phase.ON;
+					if (phase == Phase.MEND) service.mending = true;
 				}
 				return Status.RUNNING;
 			}
@@ -143,17 +172,15 @@ public final class Mend implements Activity {
 			}
 			case MEND -> {
 				Hands.still(this);
-				if (!Hands.select(this, Hands.PICKAXE)) return Status.RUNNING;
-				int d = Inventory.toolDurability();
-				int max = Items.maxDurability(Hotbar.stack(Inventory.PICKAXE));
+				if (!Hands.select(this, tool.hotbar())) return Status.RUNNING;
+				int d = tool.durability();
+				int max = tool.maxDurability();
 				if (d > best) {
 					best = d;
 					lastGain = System.currentTimeMillis();
+					seen.get(tool)[1] = d;
 				}
-				if (d < 0 || (max > 0 && d >= max) || System.currentTimeMillis() - lastGain >= NO_GAIN_MILLIS) {
-					toggle.reset();
-					phase = Phase.OFF;
-				}
+				if (d < 0 || (max > 0 && d >= max) || System.currentTimeMillis() - lastGain >= NO_GAIN_MILLIS) phase = Phase.NEXT;
 				return Status.RUNNING;
 			}
 			case OFF -> {

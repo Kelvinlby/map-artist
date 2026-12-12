@@ -22,6 +22,7 @@ import plugin.kelvinlby.mapartist.build.TaskRecord.State;
 import plugin.kelvinlby.mapartist.build.edit.Collector;
 import plugin.kelvinlby.mapartist.build.io.Containers;
 import plugin.kelvinlby.mapartist.build.io.Inventory;
+import plugin.kelvinlby.mapartist.build.io.Inventory.Tool;
 import plugin.kelvinlby.mapartist.build.io.MapView;
 import plugin.kelvinlby.mapartist.build.io.WorldView;
 import plugin.kelvinlby.mapartist.interact.Hotbar;
@@ -229,6 +230,12 @@ public final class ServiceLayer {
 				detect(Kind.TOOL_CRITICAL, Priority.DUE_NOW, "durability " + dur);
 			else if (dur - lookToolNeed < s.toolReserve) detect(Kind.TOOL_LOW, Priority.DUE_AT_DEPOT, "durability " + dur + ", next load needs " + lookToolNeed);
 			else if (s.spareTool && spareSlot() == SPARE_SLOT_NONE) detect(Kind.TOOL_LOW, Priority.DUE_AT_DEPOT, "spare");
+			// Shovel and axe: missing or low -> serviced at the next depot (the editor never mines with a tool at its
+			// reserve, so they never get critical); after a failed fetch, not again for 10 minutes
+			for (Tool t : OPTIONAL_TOOLS) {
+				if (now < toolUnavailableUntil[t.ordinal()]) continue;
+				if (toolLow(t)) detect(Kind.TOOL_LOW, Priority.DUE_AT_DEPOT, t.label + (t.durability() < 0 ? " missing" : " durability " + t.durability()));
+			}
 
 			// Totem: AutoTotem refills from a spare within a few ticks; only an empty offhand that stays empty counts
 			if (!Inventory.totemInOffhand()) {
@@ -535,23 +542,45 @@ public final class ServiceLayer {
 		};
 	}
 
-	/** §6.4: a mending tool goes to the xp bath; otherwise, or when the bath does not bring it back, a swap at dumpChest. */
-	private Activity toolService() {
-		Mend[] mend = new Mend[1];
-		return Steps.seq(
-			() -> Inventory.toolDurability() >= 0 && Inventory.toolHasMending() && ctx.task.xpBath != null ? (mend[0] = new Mend(ctx, this, true)) : null,
-			Steps.when(() -> toolStillLow(mend[0]), () -> {
-				if (mend[0] != null) ctx.reporter.warn(mend[0].leverMissing() ? "xp bath lever missing" : "xp bath gives nothing", null);
-				int spare = spareSlot();
-				return spare != SPARE_SLOT_NONE ? swapInPlace(spare) : swapAtDump();
-			}));
+	private static final Tool[] OPTIONAL_TOOLS = {Tool.SHOVEL, Tool.AXE};
+	/** Per tool kind: no fetch attempt before this time (the dump chest had none, or only worn ones). */
+	private final long[] toolUnavailableUntil = new long[Tool.values().length];
+
+	/** Missing, or not enough durability left for the next load above the reserve. */
+	private boolean toolLow(Tool t) {
+		int d = t.durability();
+		return d < 0 || d - lookToolNeed < ctx.settings.toolReserve + 1;
 	}
 
-	private boolean toolStillLow(Mend mend) {
-		int dur = Inventory.toolDurability();
-		if (dur < 0) return true;
-		if (mend != null && (mend.leverMissing() || !mend.gained())) return dur - lookToolNeed < ctx.settings.toolReserve + 1 || !mend.gained();
-		return dur - lookToolNeed < ctx.settings.toolReserve + 1;
+	/**
+	 * §6.4: pickaxe, shovel and axe at once. If a low one has mending, the xp bath first, which mends every damaged
+	 * mending tool in turn; then each tool still low (or missing) is swapped at dumpChest - the pickaxe from a carried
+	 * spare when there is one.
+	 */
+	private Activity toolService() {
+		Mend[] mend = new Mend[1];
+		Steps.Seq seq = Steps.seq(
+			() -> {
+				if (ctx.task.xpBath == null) return null;
+				for (Tool t : Tool.values()) if (t.durability() >= 0 && t.mending() && toolLow(t)) return mend[0] = new Mend(ctx, this, true);
+				return null;
+			},
+			Steps.when(() -> mend[0] != null && !mend[0].gained(), () -> {
+				ctx.reporter.warn(mend[0].leverMissing() ? "xp bath lever missing" : "xp bath gives nothing", null);
+				return null;
+			}),
+			Steps.when(() -> toolLow(Tool.PICKAXE), () -> {
+				int spare = spareSlot();
+				return spare != SPARE_SLOT_NONE ? swapInPlace(spare) : swapAtDump(Tool.PICKAXE);
+			}));
+		for (Tool t : OPTIONAL_TOOLS) {
+			seq.then(Steps.when(() -> now() >= toolUnavailableUntil[t.ordinal()] && toolLow(t), () -> swapAtDump(t)));
+		}
+		return seq;
+	}
+
+	private static long now() {
+		return System.currentTimeMillis();
 	}
 
 	/** Container slot (9-35, 37-44) of a carried spare pickaxe with durability above the reserve, or -1. */
@@ -590,11 +619,35 @@ public final class ServiceLayer {
 		};
 	}
 
-	/** Worn pickaxe into dumpChest, the one with the most durability back into hotbar 0. */
-	private Activity swapAtDump() {
+	/** The worn tool into dumpChest, the one of its kind with the most durability back into its slot. */
+	private Activity swapAtDump(Tool t) {
 		return Steps.seq(
-			Steps.when(() -> Inventory.toolDurability() >= 0, () -> Containers.put(ctx.task.dumpChest, Inventory.PICKAXE)),
-			this::takePickaxe);
+			Steps.when(() -> t.durability() >= 0, () -> Containers.put(ctx.task.dumpChest, t.slot)),
+			() -> t == Tool.PICKAXE ? takePickaxe() : takeTool(t));
+	}
+
+	/**
+	 * A shovel or axe from dumpChest into its slot. None there, or the best one is low as well: a warning and no
+	 * further try for 10 minutes; the editor mines with what it has (the pickaxe, or the bare hand) meanwhile.
+	 */
+	private Activity takeTool(Tool t) {
+		Activity take = Containers.take(ctx.task.dumpChest, t::is, Items.BEST_TOOL, 1, t.slot);
+		return new Activity() {
+			@Override
+			public Status tick() {
+				Status s = take.tick();
+				if (s == Status.RUNNING) return s;
+				if (s == Status.FAILED || toolLow(t)) {
+					toolUnavailableUntil[t.ordinal()] = now() + 600_000;
+					ctx.reporter.warn(s == Status.FAILED ? "no " + t.label + " in the dump chest" : "only worn " + t.label + "s in the dump chest",
+						s == Status.FAILED ? take.failure() : String.valueOf(t.durability()));
+				}
+				return Status.DONE;
+			}
+
+			@Override public boolean atSafePoint() { return take.atSafePoint(); }
+			@Override public void abort() { take.abort(); }
+		};
 	}
 
 	private Activity takePickaxe() {
@@ -770,17 +823,20 @@ public final class ServiceLayer {
 		save();
 	}
 
-	/** PREPARE.EQUIP: best pickaxe (and listed tools, spare), a totem into the offhand, a stack of food. */
+	/**
+	 * PREPARE.EQUIP: the best pickaxe, shovel and axe (only the pickaxe is required), the extra tool and the spare if
+	 * set, a totem into the offhand, a stack of food.
+	 */
 	public Activity equip() {
 		BuildSettings s = ctx.settings;
 		Steps.Seq seq = Steps.seq(
 			Containers::arrange,
 			Steps.when(() -> Inventory.toolDurability() < 0, this::takePickaxe));
-		for (int i = 0; i < Math.min(3, s.tools.size()); i++) {
-			String tool = s.tools.get(i);
-			int slot = Hotbar.HOTBAR_START + 1 + i;
-			seq.then(Steps.when(() -> !tool.equals(Items.id(Hotbar.stack(slot))),
-				() -> optional(Containers.take(ctx.task.dumpChest, tool::equals, Items.BEST_TOOL, 1, slot), "tool not in the dump chest: " + tool)));
+		for (Tool t : OPTIONAL_TOOLS) seq.then(Steps.when(() -> t.durability() < 0, () -> takeTool(t)));
+		if (!s.tools.isEmpty()) {
+			String tool = s.tools.get(0);
+			seq.then(Steps.when(() -> !tool.equals(Items.id(Hotbar.stack(Inventory.EXTRA_TOOL))),
+				() -> optional(Containers.take(ctx.task.dumpChest, tool::equals, Items.BEST_TOOL, 1, Inventory.EXTRA_TOOL), "tool not in the dump chest: " + tool)));
 		}
 		return seq
 			.then(Steps.when(() -> s.spareTool && spareSlot() == SPARE_SLOT_NONE && freeMainSlot() >= 0,
@@ -800,13 +856,11 @@ public final class ServiceLayer {
 			() -> Steps.select(this, Hands.PICKAXE),
 			Steps.when(() -> ctx.record.leverOn && ctx.task.xpBath != null, () -> new Mend(ctx, this, false)),
 			Steps.when(() -> !Hotbar.empty(Hotbar.stack(Inventory.PICKAXE)), () -> Containers.put(dump, Inventory.PICKAXE)));
-		for (int slot = Hotbar.HOTBAR_START + 1; slot <= Hotbar.HOTBAR_START + 3; slot++) {
-			int sl = slot;
-			seq.then(Steps.when(() -> s.tools.contains(Items.id(Hotbar.stack(sl))), () -> Containers.put(dump, sl)));
-		}
+		for (Tool t : OPTIONAL_TOOLS) seq.then(Steps.when(() -> t.durability() >= 0, () -> Containers.put(dump, t.slot)));
+		seq.then(Steps.when(() -> s.tools.contains(Items.id(Hotbar.stack(Inventory.EXTRA_TOOL))), () -> Containers.put(dump, Inventory.EXTRA_TOOL)));
 		for (int slot = Hotbar.MAIN_START; slot <= Hotbar.MAIN_END; slot++) {
 			int sl = slot;
-			seq.then(Steps.when(() -> Items.isPickaxe(Items.id(Hotbar.stack(sl))), () -> Containers.put(dump, sl)));
+			seq.then(Steps.when(() -> Tool.of(Items.id(Hotbar.stack(sl))) != null, () -> Containers.put(dump, sl)));
 		}
 		return seq
 			.then(Steps.when(() -> Inventory.food() > 0 && ctx.task.foodChest != null, () -> Containers.put(ctx.task.foodChest, Inventory.FOOD)))

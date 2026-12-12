@@ -39,7 +39,7 @@ import static plugin.kelvinlby.mapartist.build.plan.MapGeometry.shadeOk;
  */
 public final class BuildPlanner {
 	/** Block slots for building blocks (§3). */
-	public static final int BLOCK_SLOTS = 33;
+	public static final int BLOCK_SLOTS = 30;
 	/** Most steps (standing rows) per trip, as in {@code plan_adaptive}. */
 	public static final int MAX_STEPS_PER_TRIP = 64;
 	/** Highest planner level. */

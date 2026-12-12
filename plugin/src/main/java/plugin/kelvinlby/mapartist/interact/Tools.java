@@ -28,15 +28,25 @@ public final class Tools {
 
 	/** The hotbar slot (container slot 36-44) mining the block fastest, the held one on a tie; -1 when none can. */
 	public static int bestHotbarSlot(Block block) {
+		return bestHotbarSlot(block, s -> true);
+	}
+
+	/**
+	 * The hotbar slot (container slot 36-44) whose stack {@code usable} accepts mining the block fastest, the held one
+	 * on a tie; -1 when none can. An empty slot (the bare hand) is offered to {@code usable} as null.
+	 */
+	public static int bestHotbarSlot(Block block, java.util.function.Predicate<ItemStack> usable) {
 		int held = Hotbar.HOTBAR_START + Hotbar.selected();
 		int best = -1, bestTicks = Integer.MAX_VALUE;
-		int heldTicks = breakTicks(block, Hotbar.stack(held));
+		int heldTicks = usable.test(Hotbar.empty(Hotbar.stack(held)) ? null : Hotbar.stack(held)) ? breakTicks(block, Hotbar.stack(held)) : -1;
 		if (heldTicks >= 0) {
 			best = held;
 			bestTicks = heldTicks;
 		}
 		for (int i = Hotbar.HOTBAR_START; i < Hotbar.HOTBAR_START + 9; i++) {
-			int t = breakTicks(block, Hotbar.stack(i));
+			ItemStack st = Hotbar.stack(i);
+			if (!usable.test(Hotbar.empty(st) ? null : st)) continue;
+			int t = breakTicks(block, st);
 			if (t >= 0 && t < bestTicks) {
 				best = i;
 				bestTicks = t;

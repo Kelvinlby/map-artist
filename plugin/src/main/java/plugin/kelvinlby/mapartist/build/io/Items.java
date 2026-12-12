@@ -137,6 +137,14 @@ public final class Items {
 		return tagged(itemId, ItemTags.PICKAXES);
 	}
 
+	public static boolean shovel(String itemId) {
+		return tagged(itemId, ItemTags.SHOVELS);
+	}
+
+	public static boolean axe(String itemId) {
+		return tagged(itemId, ItemTags.AXES);
+	}
+
 	/** Pickaxes, axes, shovels, hoes and shears. */
 	public static boolean tool(String itemId) {
 		return tagged(itemId, ItemTags.PICKAXES) || tagged(itemId, ItemTags.AXES) || tagged(itemId, ItemTags.SHOVELS)

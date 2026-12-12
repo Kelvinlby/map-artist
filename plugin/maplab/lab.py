@@ -32,6 +32,8 @@ ALL_COLORS = {c: "minecraft:" + b for c, b in {
     48: "brown_terracotta", 49: "green_terracotta", 50: "red_terracotta", 51: "black_terracotta", 52: "crimson_nylium",
     53: "crimson_planks", 54: "crimson_hyphae", 55: "warped_nylium", 56: "warped_planks", 57: "warped_hyphae",
     58: "warped_wart_block", 59: "cobbled_deepslate", 60: "raw_iron_block", 61: "verdant_froglight"}.items()}
+# blocks that do not drop themselves to a plain tool (only the shovel has Silk Touch): stocked fully, since mining eats them
+NO_SELF_DROP = {"minecraft:" + b for b in ("mushroom_stem", "packed_ice", "oak_leaves", "crimson_nylium", "warped_nylium")}
 FILLER = "minecraft:cobblestone"
 MAP, PANE = "minecraft:map", "minecraft:glass_pane"
 
@@ -101,19 +103,30 @@ def platform(kind):
     c += fill_boxes(x0, x1, G - 2, G - 1, z0, z1, "dirt")
     c += fill_boxes(x0, x1, G, G, z0, z1, "grass_block")
     # stations
-    pick = {"minecraft:enchantments": {"minecraft:unbreaking": 3, "minecraft:efficiency": 5}}
-    c.append(chest(DUMP, [{"Slot": i, "id": "minecraft:diamond_pickaxe", "count": 1, "components": pick} for i in range(6)]
-                   + [{"Slot": 6 + i, "id": "minecraft:totem_of_undying", "count": 1} for i in range(4)], "east"))
+    c.append(chest(DUMP, kit(), "east"))
     c.append(chest(FOOD, stacks("minecraft:golden_carrot", 9), "east"))
     c.append(f"setblock {PRODUCT[0]} {PRODUCT[1]} {PRODUCT[2]} chest[facing=east]{{Items:[]}} replace")
     c.append(f"setblock {TABLE[0]} {TABLE[1]} {TABLE[2]} cartography_table replace")
     for item, pos in restock(kind).items():
-        n = 4 if item in (MAP, PANE) else 27 if kind != "colors" else 6
+        n = 4 if item in (MAP, PANE) else 27 if kind != "colors" or item in NO_SELF_DROP else 6
         c.append(chest(pos, stacks(item, n), "west"))
     c += bath()
     sx, sy, sz = SPAWN
     c += [f"setworldspawn {sx} {sy} {sz}", f"spawnpoint {BOT} {sx} {sy} {sz}"]
     return c
+
+
+def kit():
+    """The dump chest: pickaxes, shovels (Silk Touch, so grass, dirt and clay drop themselves) and axes, all mending and
+    part worn so the xp bath gets used, and totems."""
+    ench = {"minecraft:unbreaking": 3, "minecraft:efficiency": 5, "minecraft:mending": 1}
+    tools = [("diamond_pickaxe", ench)] * 3 + [("diamond_shovel", {**ench, "minecraft:silk_touch": 1})] * 2 + [("diamond_axe", ench)] * 2
+    items = [{"Slot": i, "id": "minecraft:" + t, "count": 1, "components": {"minecraft:enchantments": e, "minecraft:damage": TOOL_DAMAGE}}
+             for i, (t, e) in enumerate(tools)]
+    return items + [{"Slot": len(tools) + i, "id": "minecraft:totem_of_undying", "count": 1} for i in range(4)]
+
+
+TOOL_DAMAGE = 1200                 # of 1561: 361 left, so tools wear down to the bath within a run
 
 
 def bath():

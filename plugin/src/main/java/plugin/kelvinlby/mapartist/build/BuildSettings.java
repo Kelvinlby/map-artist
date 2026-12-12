@@ -25,8 +25,13 @@ public class BuildSettings {
 	public OnPlayerAttack onPlayerAttack = OnPlayerAttack.DISCONNECT;
 	public OnStranger onStranger = OnStranger.IGNORE;
 	public Cleanup cleanup = Cleanup.LEAVE;
-	/** Optional extra tools in hotbar 1-3 (item ids, e.g. minecraft:diamond_axe). */
+	/** One optional extra tool for hotbar 3 (item id, e.g. minecraft:shears); pickaxe, shovel and axe are the kit. */
 	public List<String> tools = new ArrayList<>();
+	/**
+	 * Blocks broken in one tick when the held tool breaks them instantly (e.g. netherrack with an efficient netherite
+	 * pickaxe): the current one plus others in reach. 1 = one at a time.
+	 */
+	public int instantBreaks = 3;
 	/** Carry one spare non-mending pickaxe. */
 	public boolean spareTool = false;
 	/** Shulker boxes used as palettes (§8). 0 = off. Not implemented yet: must be 0. */

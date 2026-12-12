@@ -1,5 +1,6 @@
 package plugin.kelvinlby.mapartist.build.edit;
 
+import com.zenith.Proxy;
 import com.zenith.feature.player.Input;
 import com.zenith.mc.block.Block;
 import com.zenith.mc.block.BlockRegistry;
@@ -7,6 +8,7 @@ import plugin.kelvinlby.mapartist.build.Activity;
 import plugin.kelvinlby.mapartist.build.BuildContext;
 import plugin.kelvinlby.mapartist.build.Cell;
 import plugin.kelvinlby.mapartist.build.io.Inventory;
+import plugin.kelvinlby.mapartist.build.io.Items;
 import plugin.kelvinlby.mapartist.build.io.WorldView;
 import plugin.kelvinlby.mapartist.build.plan.ColumnEdit;
 import plugin.kelvinlby.mapartist.build.plan.MapGeometry;
@@ -27,6 +29,7 @@ import plugin.kelvinlby.mapartist.navigate.walk.States;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +37,12 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 
+import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
+import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
+
 import static com.zenith.Globals.BOT;
+import static com.zenith.Globals.CACHE;
 import static com.zenith.feature.player.World.getBlockStateId;
 import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
 
@@ -48,16 +56,22 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  *
  * <p>Every step is re-derived from the world: the column is read ({@link WorldView#at}), the next block to mine or
  * place is chosen, the bot walks to a standing cell south of it when the click is out of reach or blocked, clicks, and
- * waits for the chunk cache to show the change (and keep it for a few ticks, so a rejected placement is seen). A step
- * that keeps failing skips the column; AUDIT catches it.
+ * waits for the chunk cache to show the change. A step that keeps failing skips the column; AUDIT catches it.
+ *
+ * <p><b>Rollbacks.</b> The server may undo a change late (lag, an anticheat setback): every change stays on a watch list
+ * for {@link #WATCH_TICKS}. A revert in the column being edited needs nothing (its next step is read from the world);
+ * a revert in a column already finished queues that column again. The editor reports DONE only once the watch list
+ * is empty.
+ *
+ * <p><b>Instant breaks.</b> When the held tool breaks the block being mined in one tick, up to
+ * {@code settings.instantBreaks - 1} more instantly breakable blocks in reach (lower in this column, then the next
+ * columns of the load) are broken in the same tick, each with its own dig packet; they are watched like any change.
  */
 public final class ColumnEditor implements Activity {
 	/** Ops (blocks mined or placed) one column may take before it is skipped. */
 	private static final int MAX_OPS = 24;
 	/** Failed clicks, walks or confirmations per column before it is skipped. */
 	private static final int MAX_FAILS = 4;
-	/** Ticks a change must stay in the chunk cache to count as confirmed by the server. */
-	private static final int CONFIRM_TICKS = 6;
 	/** Ticks to wait for a placement to show before clicking again; clicks per placement attempt. */
 	private static final int PLACE_WAIT = 10, PLACE_CLICKS = 3;
 	/** Walks to standing cells one column may take. */
@@ -67,7 +81,38 @@ public final class ColumnEditor implements Activity {
 	/** Reach kept in hand when choosing a standing cell (the walker rests within its block, not exactly in the middle). */
 	private static final double REACH_MARGIN = 0.35;
 
-	private enum Phase { PLAN, WALK, MINE, PLACE, CONFIRM, DONE, FAILED }
+	/** Ticks a change stays watched for a late revert. */
+	private static final int WATCH_TICKS = 40;
+	/** Ticks a burst break may take to show before it counts as refused. */
+	private static final int BURST_SHOW_TICKS = 20;
+	/** Columns ahead searched for burst breaks; requeues of one column before it is left to AUDIT. */
+	private static final int BURST_LOOKAHEAD = 8, MAX_REQUEUES = 3;
+
+	private enum Phase { PLAN, WALK, MINE, PLACE, DONE, FAILED }
+
+	/** A change to watch: a block mined (or placed) at pos for column key; shown once the cache showed it. */
+	private static final class Watch {
+		final BlockPos pos;
+		final boolean mine;
+		final int key;
+		final long born;
+		boolean shown, counted;
+
+		Watch(BlockPos pos, boolean mine, int key, long born, boolean shown) {
+			this.pos = pos;
+			this.mine = mine;
+			this.key = key;
+			this.born = born;
+			this.shown = shown;
+		}
+	}
+
+	private final List<Watch> watch = new ArrayList<>();
+	private final Map<Integer, ColumnEdit> byKey = new HashMap<>();
+	private final Map<Integer, Integer> requeues = new HashMap<>();
+	private long tickCount;
+	private int burstBreaks, burstRefused, reverts;
+	private boolean reported;
 
 	private record Op(boolean mine, BlockPos pos, String item) {}
 
@@ -100,7 +145,10 @@ public final class ColumnEditor implements Activity {
 		this.ctx = ctx;
 		this.cell = ctx.cell;
 		this.edits = new ArrayList<>(edits);
-		for (ColumnEdit e : edits) pending.add(e.key());
+		for (ColumnEdit e : edits) {
+			pending.add(e.key());
+			byKey.put(e.key(), e);
+		}
 		Set<Block> scaffold = new LinkedHashSet<>();
 		scaffold.add(BlockRegistry.DIRT);
 		Block filler = Hands.block(ctx.task.filler);
@@ -126,16 +174,88 @@ public final class ColumnEditor implements Activity {
 
 	@Override
 	public Status tick() {
-		if (phase == Phase.DONE) return Status.DONE;
 		if (phase == Phase.FAILED) return Status.FAILED;
+		tickCount++;
 		try {
+			checkWatch();
+			if (phase == Phase.DONE) {
+				if (!watch.isEmpty()) return Status.RUNNING;
+				if (!reported) {
+					reported = true;
+					LOG.info("ColumnEditor: load done in {} ticks: {} burst breaks ({} refused), {} reverts", tickCount, burstBreaks, burstRefused, reverts);
+				}
+				return Status.DONE;
+			}
 			if (Hands.deselectMap(this)) return Status.RUNNING;
 			step();
 		} catch (Exception e) {
 			LOG.error("ColumnEditor: tick failed", e);
 			fail("error: " + e, null);
 		}
-		return phase == Phase.DONE ? Status.DONE : phase == Phase.FAILED ? Status.FAILED : Status.RUNNING;
+		return phase == Phase.DONE && watch.isEmpty() ? Status.DONE : phase == Phase.FAILED ? Status.FAILED : Status.RUNNING;
+	}
+
+	// Rollback watch
+
+	private void checkWatch() {
+		for (Iterator<Watch> it = watch.iterator(); it.hasNext(); ) {
+			Watch w = it.next();
+			boolean holds = w.mine ? BlockBreaker.broken(w.pos) : BlockPlacer.placed(w.pos);
+			if (!w.shown) {
+				if (holds) {
+					w.shown = true;
+					count(w, 1);
+				} else if (tickCount - w.born > BURST_SHOW_TICKS) {
+					it.remove();
+					burstRefused++;
+					reverted(w, "burst break refused");
+				}
+				continue;
+			}
+			if (!holds) {
+				it.remove();
+				count(w, -1);
+				reverts++;
+				reverted(w, (w.mine ? "break" : "placement") + " reverted");
+			} else if (tickCount - w.born > WATCH_TICKS) {
+				it.remove();
+			}
+		}
+	}
+
+	private void count(Watch w, int d) {
+		if (d > 0 == w.counted) return;
+		w.counted = d > 0;
+		if (w.mine) ctx.record.counters.mined += d;
+		else ctx.record.counters.placed += d;
+	}
+
+	/** A watched change did not hold: a column already finished is queued again (the current one re-reads the world). */
+	private void reverted(Watch w, String why) {
+		boolean current = index < edits.size() && edits.get(index).key() == w.key;
+		LOG.info("ColumnEditor: {} at {}{}", why, w.pos.toShortString(), current || !edited.contains(w.key) ? "" : ", column queued again");
+		if (current || !edited.contains(w.key)) return;
+		ColumnEdit e = byKey.get(w.key);
+		if (e == null || requeues.merge(w.key, 1, Integer::sum) > MAX_REQUEUES) return; // left to AUDIT
+		edits.add(e);
+		pending.add(w.key);
+		edited.remove(w.key);
+		if (phase == Phase.DONE) phase = Phase.PLAN;
+	}
+
+	private boolean watching(BlockPos pos) {
+		for (Watch w : watch) if (w.pos.equals(pos)) return true;
+		return false;
+	}
+
+	/** The change at pos went through (shown in the cache): counted, watched, on to the next step. */
+	private void changed() {
+		int key = edits.get(index).key();
+		Watch w = new Watch(op.pos(), op.mine(), key, tickCount, true);
+		count(w, 1);
+		watch.add(w);
+		op = null;
+		phase = Phase.PLAN;
 	}
 
 	@Override
@@ -171,7 +291,6 @@ public final class ColumnEditor implements Activity {
 			case WALK -> walking();
 			case MINE -> mining();
 			case PLACE -> placing();
-			case CONFIRM -> confirming();
 			default -> {
 			}
 		}
@@ -428,6 +547,8 @@ public final class ColumnEditor implements Activity {
 	}
 
 	private void start(Phase p) {
+		// a change of ours to this block again is not a revert
+		watch.removeIf(w -> w.pos.equals(op.pos()));
 		phase = p;
 		ticks = 0;
 		clicks = 0;
@@ -440,13 +561,17 @@ public final class ColumnEditor implements Activity {
 		BlockPos pos = op.pos();
 		ticks++;
 		if (BlockBreaker.broken(pos)) {
-			phase = Phase.CONFIRM;
-			ticks = 0;
+			changed();
 			return;
 		}
 		int state = getBlockStateId(pos.getX(), pos.getY(), pos.getZ());
 		Block block = States.block(state);
-		int slot = Tools.bestHotbarSlot(block);
+		// The fastest of pickaxe, shovel, axe (or any other hotbar stack), never a tool worn down to its reserve nor the map
+		int mapSlot = Hotbar.HOTBAR_START + Hands.MAP_HOTBAR;
+		int reserve = ctx.settings.toolReserve;
+		int slot = Tools.bestHotbarSlot(block, st -> st == null || (Hands.itemId(st) != null && !Hands.itemId(st).equals("minecraft:filled_map")
+			&& (Items.durability(st) < 0 || Items.durability(st) > reserve)));
+		if (slot == mapSlot) slot = -1;
 		int need = slot < 0 ? -1 : Tools.breakTicks(block, Hotbar.stack(slot));
 		if (need < 0) {
 			nextColumn("cannot mine " + block.name());
@@ -460,17 +585,85 @@ public final class ColumnEditor implements Activity {
 			phase = Phase.PLAN;
 			return;
 		}
-		if (slot == Hotbar.HOTBAR_START + Hands.MAP_HOTBAR) slot = -1;
 		if (slot >= 0 && !Hotbar.hold(this, slot, Hands.INVENTORY_PRIORITY)) return;
 		Hands.submit(this, BlockBreaker.click(Input.builder(), pos), BlockBreaker.aim(pos));
+		if (need == 1 && ctx.settings.instantBreaks > 1 && slot == Hotbar.HOTBAR_START + Hotbar.selected()) burst(Hotbar.stack(slot));
+	}
+
+	/**
+	 * Breaks up to {@code instantBreaks - 1} more blocks this tick, besides the op's (clicked through the input
+	 * manager): blocks the held tool breaks instantly, in reach and in sight, that the load mines anyway - lower blocks
+	 * of this column, then the tops of the next columns. One START_DESTROY_BLOCK each, numbered from ZenithProxy's
+	 * prediction sequence so the server's acks stay in step.
+	 */
+	private void burst(ItemStack tool) {
+		Vec3 eyes = eyes();
+		List<BlockPos> batch = new ArrayList<>();
+		batch.add(op.pos());
+		int max = Math.min(8, ctx.settings.instantBreaks);
+		for (int j = index; j < edits.size() && j < index + BURST_LOOKAHEAD && batch.size() < max; j++) {
+			ColumnEdit c = edits.get(j);
+			int px = MapGeometry.px(c.key()), py = MapGeometry.py(c.key());
+			Surface s = ctx.world.at(px, py);
+			if (s == null) continue;
+			int h = c.dead() ? 1 : c.want().level();
+			for (int level = s.level(); level > h && batch.size() < max; level--) {
+				BlockPos pos = cell.surface(px, py, level);
+				if (batch.contains(pos)) continue;
+				if (watching(pos) || !burstable(pos, tool, eyes, batch)) break; // the ones below stay behind it
+				batch.add(pos);
+			}
+		}
+		if (batch.size() < 2) return;
+		var prediction = CACHE.getChunkCache().getBlockStatePredictionHandler();
+		for (int i = 1; i < batch.size(); i++) {
+			BlockPos pos = batch.get(i);
+			try (var p = prediction.startPredicting()) {
+				Proxy.getInstance().getClient().sendAsync(new ServerboundPlayerActionPacket(PlayerAction.START_DESTROY_BLOCK,
+					pos.getX(), pos.getY(), pos.getZ(), face(pos, eyes), p.currentSequence()));
+			}
+			watch.add(new Watch(pos, true, keyOf(pos), tickCount, false));
+			burstBreaks++;
+		}
+	}
+
+	/** Whether a block can join a burst: instant with this tool, in reach and sight, room for its drop, not under the bot. */
+	private boolean burstable(BlockPos pos, ItemStack tool, Vec3 eyes, List<BlockPos> batch) {
+		if ((int) Math.floor(BOT.getX()) == pos.getX() && (int) Math.floor(BOT.getZ()) == pos.getZ()) return false;
+		int state = getBlockStateId(pos.getX(), pos.getY(), pos.getZ());
+		if (States.isAir(state) || States.destroySpeed(state) < 0) return false;
+		if (Tools.breakTicks(States.block(state), tool) != 1) return false;
+		Vec3 hit = BlockBreaker.point(pos);
+		if (eyes.distanceTo(hit) > Rotations.reach() - 0.05) return false;
+		BlockPos[] ignore = new BlockPos[batch.size() + 1];
+		for (int i = 0; i < batch.size(); i++) ignore[i] = batch.get(i);
+		ignore[batch.size()] = pos;
+		if (!Hands.clear(eyes, hit, ignore)) return false;
+		return Hands.fits(Hands.drop(WorldView.block(pos)));
+	}
+
+	/** The block's face toward the eyes. */
+	private static org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction face(BlockPos pos, Vec3 eyes) {
+		double dx = eyes.x() - (pos.getX() + 0.5), dy = eyes.y() - (pos.getY() + 0.5), dz = eyes.z() - (pos.getZ() + 0.5);
+		double ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz);
+		if (ay >= ax && ay >= az) return dy > 0 ? org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.UP
+			: org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.DOWN;
+		if (ax >= az) return dx > 0 ? org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.EAST
+			: org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.WEST;
+		return dz > 0 ? org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.SOUTH
+			: org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.NORTH;
+	}
+
+	/** The column key of a block of the cell. */
+	private int keyOf(BlockPos pos) {
+		return MapGeometry.key(cell.pixelX(pos.getX()), cell.pixelY(pos.getZ()));
 	}
 
 	private void placing() {
 		BlockPos target = op.pos();
 		ticks++;
 		if (BlockPlacer.placed(target)) {
-			phase = Phase.CONFIRM;
-			ticks = 0;
+			changed();
 			return;
 		}
 		if (clicks > 0 && ticks < PLACE_WAIT) return; // Waiting for the server
@@ -496,20 +689,6 @@ public final class ColumnEditor implements Activity {
 		Hands.submit(this, BlockPlacer.click(Input.builder(), p), p.rotation());
 		clicks++;
 		ticks = 0;
-	}
-
-	private void confirming() {
-		ticks++;
-		boolean ok = op.mine() ? BlockBreaker.broken(op.pos()) : BlockPlacer.placed(op.pos());
-		if (!ok) {
-			opFailed((op.mine() ? "break" : "placement") + " reverted at " + op.pos().toShortString());
-			return;
-		}
-		if (ticks < CONFIRM_TICKS) return;
-		if (op.mine()) ctx.record.counters.mined++;
-		else ctx.record.counters.placed++;
-		op = null;
-		phase = Phase.PLAN;
 	}
 
 	private void opFailed(String why) {

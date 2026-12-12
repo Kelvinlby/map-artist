@@ -44,7 +44,7 @@ The lane runs north-south through the middle of the yard. The bot walks on the l
 
 | station | block | notes |
 |---|---|---|
-| dump chest `D` | `(cx-2, G+1, cz+66)` | the bot's own items go here; tools (pickaxes, optional axe/shovel/shears) and totems come from here |
+| dump chest `D` | `(cx-2, G+1, cz+66)` | the bot's own items go here; tools (pickaxes, shovels, axes; a Silk Touch shovel keeps grass, dirt and clay) and totems come from here |
 | food chest `F` | `(cx-2, G+1, cz+68)` | one food type, high saturation (golden carrots) |
 | product chest `P` | `(cx-2, G+1, cz+70)` | locked maps go here; empty it often (it fills at 27 maps) |
 | cartography table `T` | `(cx-2, G+1, cz+72)` | fixed; the only vanilla way to lock a map |

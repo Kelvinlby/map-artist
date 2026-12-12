@@ -54,6 +54,31 @@ final class Game {
 	}
 
 	/** Position as last sent to the server (the player cache). */
+	/**
+	 * Chest visits in a short walking order: greedy nearest neighbour from the bot, so a depot of many chests is walked
+	 * along once instead of back and forth in the order the items happen to come in.
+	 */
+	static <V> java.util.List<java.util.Map.Entry<plugin.kelvinlby.mapartist.navigate.geom.BlockPos, V>> tour(
+			java.util.Collection<java.util.Map.Entry<plugin.kelvinlby.mapartist.navigate.geom.BlockPos, V>> visits) {
+		var left = new java.util.ArrayList<>(visits);
+		var out = new java.util.ArrayList<java.util.Map.Entry<plugin.kelvinlby.mapartist.navigate.geom.BlockPos, V>>(left.size());
+		double x = x(), z = z();
+		while (!left.isEmpty()) {
+			int best = 0;
+			double bestD = Double.MAX_VALUE;
+			for (int i = 0; i < left.size(); i++) {
+				var p = left.get(i).getKey();
+				double dx = p.getX() + 0.5 - x, dz = p.getZ() + 0.5 - z, d = dx * dx + dz * dz;
+				if (d < bestD) { bestD = d; best = i; }
+			}
+			var e = left.remove(best);
+			out.add(e);
+			x = e.getKey().getX() + 0.5;
+			z = e.getKey().getZ() + 0.5;
+		}
+		return out;
+	}
+
 	static double x() { return CACHE.getPlayerCache().getX(); }
 
 	static double z() { return CACHE.getPlayerCache().getZ(); }

@@ -72,6 +72,8 @@ final class Run {
 	boolean fixing;
 	/** Extra items to withdraw at the next RESTOCK (an edit ran out of them). */
 	final Map<String, Integer> extraWithdraw = new HashMap<>();
+	/** EDIT: how often this trip an edit stopped for want of each item (a guard against a restock that never brings it). */
+	final Map<String, Integer> missingRuns = new HashMap<>();
 	/** Last known restock chest contents, item id -> count (from peeks and transfers). */
 	final Map<String, Integer> chestStock = new HashMap<>();
 	/** Supply last requested (to avoid repeating the same request every load). */
@@ -239,6 +241,7 @@ final class Run {
 		editFailures = 0;
 		fixing = false;
 		extraWithdraw.clear();
+		missingRuns.clear();
 	}
 
 	// transitions (delegated to the machine)

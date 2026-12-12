@@ -57,6 +57,9 @@ export function validateBuildTask(body: unknown): BuildTask | string {
     for (const key of INTS) {
       if (s[key] !== undefined && (!isInt(s[key]) || (s[key] as number) < 0)) return `settings.${key} must be a non-negative integer`;
     }
+    if (s.instantBreaks !== undefined && (!isInt(s.instantBreaks) || (s.instantBreaks as number) < 1 || (s.instantBreaks as number) > 8)) {
+      return 'settings.instantBreaks must be an integer 1..8';
+    }
     for (const key of BOOLS) {
       if (s[key] !== undefined && typeof s[key] !== 'boolean') return `settings.${key} must be a boolean`;
     }

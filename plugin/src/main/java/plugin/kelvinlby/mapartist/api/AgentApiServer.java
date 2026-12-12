@@ -184,6 +184,7 @@ public final class AgentApiServer {
             || s.onStranger == null || s.cleanup == null)
             throw new IllegalArgumentException("settings has an unknown or null enum value");
         if (s.tools == null) s.tools = new java.util.ArrayList<>();
+        if (s.instantBreaks < 1 || s.instantBreaks > 8) throw new IllegalArgumentException("settings.instantBreaks must be 1..8");
         return task;
     }
 

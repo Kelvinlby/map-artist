@@ -565,19 +565,27 @@ public final class Containers {
 				int s = find(Inventory.MAP, id -> Items.FILLED_MAP.equals(id), null);
 				if (s >= 0) return swap(s, MoveToHotbarAction.SLOT_9);
 			}
-			if (!Items.pickaxe(Inventory.item(Inventory.PICKAXE))) {
-				int s = find(Inventory.PICKAXE, Items::pickaxe, Items::durability);
-				if (s >= 0 && s != Inventory.MAP) return swap(s, MoveToHotbarAction.SLOT_1);
+			for (Inventory.Tool t : Inventory.Tool.values()) {
+				if (t.is(Inventory.item(t.slot))) continue;
+				int s = find(t.slot, t::is, Items::durability);
+				// never out of another kit tool's slot (that one holds its own kind) or the map's
+				if (s >= 0 && s != Inventory.MAP && !kitSlotHeld(s)) return swap(s, key(t.slot));
 			}
 			if (Items.nutrition(Inventory.stack(Inventory.FOOD)) <= 0) {
 				int s = find(Inventory.FOOD, Items::food, ItemStack::getAmount);
-				if (s >= 0 && s != Inventory.MAP && s != Inventory.PICKAXE) return swap(s, MoveToHotbarAction.SLOT_8);
+				if (s >= 0 && s != Inventory.MAP && !kitSlotHeld(s)) return swap(s, MoveToHotbarAction.SLOT_8);
 			}
 			if (!Inventory.totemInOffhand()) {
 				int s = find(Inventory.OFFHAND, id -> Items.TOTEM.equals(id), null);
 				if (s >= 0) return swap(s, MoveToHotbarAction.OFF_HAND);
 			}
 			return null;
+		}
+
+		/** Whether the slot is a kit tool's and holds that kind of tool. */
+		private static boolean kitSlotHeld(int slot) {
+			for (Inventory.Tool t : Inventory.Tool.values()) if (t.slot == slot && t.is(Inventory.item(slot))) return true;
+			return false;
 		}
 
 		private static List<InventoryAction> swap(int slot, MoveToHotbarAction to) {

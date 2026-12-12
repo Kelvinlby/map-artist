@@ -135,7 +135,8 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
 | `onPlayerAttack` | `"DISCONNECT"` | `DISCONNECT` or `FLEE` |
 | `onStranger` | `"IGNORE"` | `IGNORE`, `PAUSE` or `DISCONNECT` when a stranger comes into visual range |
 | `cleanup` | `"LEAVE"` | `LEAVE` or `RECOVER` (mine the platform's blocks back into their chests) |
-| `tools` | `[]` | extra tool item ids for hotbar 1-3, e.g. `minecraft:diamond_axe` |
+| `tools` | `[]` | one extra tool item id for hotbar 3, e.g. `minecraft:shears` (pickaxe, shovel and axe are always part of the kit; later entries are ignored) |
+| `instantBreaks` | `3` | blocks broken in one tick when the held tool breaks them instantly (the current one plus others in reach); `1` = one at a time, at most `8` |
 | `spareTool` | `false` | carry one spare non-mending pickaxe |
 | `shulkers` | `0` | shulker palettes; not implemented yet, must be `0` |
 | `sprintJump` | `true` | sprint-jump on walks over 20 m |
