@@ -16,8 +16,9 @@ import static com.zenith.Globals.CACHE;
  * Ages of the item drops on the platform: every drop that appears there is tracked from the moment it is first seen, with
  * its last known position, and stays tracked while it is out of view (its chunk unloaded), so walking away and back,
  * or a restart (the list is saved in the task record), does not restart its clock: the item's real age is not sent to
- * clients. Drops elsewhere (other people's) are ignored. A tracked drop is forgotten when it is gone from a chunk in
- * view (picked up, merged or despawned), or once it is older than the lifetime (despawned wherever it lay).
+ * clients. Drops elsewhere (other people's) are ignored. A tracked drop is forgotten when it is missing within
+ * {@link #TRACKING_RANGE} of the bot (picked up, merged or despawned: the server sends items only that close, far less
+ * than the chunk view distance), or once it is older than the lifetime (despawned wherever it lay).
  * <p>
  * The server despawns a drop after {@code settings.dropDespawnSeconds}; the build collects before that. A drop first
  * seen far off or after a gap in scanning (not one the bot saw fall: its own breaks drop within reach) may be older than
@@ -38,6 +39,8 @@ public final class Drops {
 	/** A tracked id seen again further than this from where it was is another entity (ids are reused after a server restart). */
 	private static final double SAME_DROP = 4;
 	private static long lastScan;
+	/** Within this horizontal distance every item is sent to the client, so a tracked drop missing there is gone. */
+	private static final double TRACKING_RANGE = 24;
 	/** Which (x, z) block columns are the platform; nothing until the build sets it. */
 	private static java.util.function.BiPredicate<Integer, Integer> platform = (x, z) -> false;
 
@@ -79,9 +82,11 @@ public final class Drops {
 			boolean unwatched = gap || Math.hypot(e.getX() - bx, e.getZ() - bz) > WATCH_RANGE;
 			TRACKED.put(e.getEntityId(), new Tracked(e.getEntityId(), unwatched ? now - life / 2 : now, e.getX(), e.getY(), e.getZ()));
 		}
-		var chunks = CACHE.getChunkCache();
+		// gone only where the server would still be sending it: items reach a client within the entity tracking range
+		// (Spigot's misc range, 32 by default), far less than the chunk view distance, so a drop missing from a loaded
+		// chunk further off may simply not be sent
 		TRACKED.values().removeIf(t -> !present.contains(t.id())
-			&& (now - t.bornMs() > life || chunks.get((int) Math.floor(t.x()) >> 4, (int) Math.floor(t.z()) >> 4) != null));
+			&& (now - t.bornMs() > life || Math.hypot(t.x() - bx, t.z() - bz) <= TRACKING_RANGE));
 		ABANDONED.retainAll(TRACKED.keySet());
 	}
 
