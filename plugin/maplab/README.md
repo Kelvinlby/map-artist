@@ -7,8 +7,10 @@ API.
 ```
 ./maplab.sh start                 # server on 127.0.0.1:25640 + ZenithProxy with the plugin (as walklab/lab.sh start)
 ./maplab.sh platform [kind]       # build and stock the platform, write it into the plugin config and restart ZenithProxy;
-                                  # clears the bot's inventory, kills mobs, no mob spawning
-./maplab.sh task [kind]           # enable the module and PUT the task (tiny: a 4x4 patch, patch: 16x16; same kind as the platform)
+                                  # clears the bot's inventory, kills mobs, no mob spawning; ENGINE=printer|manual sets
+                                  # the config's engine.rotationPlace too
+./maplab.sh task [kind]           # enable the module and PUT the task (tiny: a 4x4 patch, patch: 16x16, airpatch: the patch
+                                  # air placed on a glass floor; same kind as the platform)
 ./maplab.sh watch                 # state changes and task events until DONE / FAILED / CANCELLED
 ./maplab.sh status | cancel       # GET /v2/status, DELETE /v2/task
 ./maplab.sh restart | stop        # rebuild and restart ZenithProxy (a stored task resumes) | stop both

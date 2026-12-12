@@ -4,7 +4,8 @@
 #
 #   maplab.sh start | restart | stop      as walklab/lab.sh (server + ZenithProxy with the plugin)
 #   maplab.sh platform [kind]             build and stock the platform for cell (0, 0), write it into the plugin config
-#                                         (ZenithProxy restarts to load it); resets the bot's inventory
+#                                         (ZenithProxy restarts to load it); resets the bot's inventory. ENGINE=printer
+#                                         or ENGINE=manual also writes the config's engine section (else it is kept)
 #   maplab.sh task [kind]                 enable the module and PUT the test task (same kind as the platform)
 #   maplab.sh status                      the agent's status (task, inventory, player)
 #   maplab.sh watch                       print state changes and task events until the task ends
@@ -37,8 +38,11 @@ case "${1:-}" in
     # the platform lives in the plugin config, which ZenithProxy saves at shutdown: stop it, write, start it again
     pkill -f "ZenithProxy-.*SNAPSHOT.jar" 2>/dev/null; sleep 4
     python3 -I - "$CONF" "$(python3 -I "$LAB/lab.py" config "${2:-patch}")" <<'PY'
-import json, sys
+import json, os, sys
 c = json.load(open(sys.argv[1])); c["platform"] = json.loads(sys.argv[2])
+engine = os.environ.get("ENGINE")
+if engine in ("printer", "manual"):
+    c["engine"] = {**c.get("engine", {}), "rotationPlace": engine == "manual", "multiPlace": c.get("engine", {}).get("multiPlace", 9)}
 json.dump(c, open(sys.argv[1], "w"), indent=2)
 PY
     "$WALKLAB/lab.sh" restart ;;

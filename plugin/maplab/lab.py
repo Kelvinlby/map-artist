@@ -3,16 +3,16 @@
 
     lab.py platform [kind]   print the server console commands that build and stock the platform
     lab.py config [kind]     print the plugin config's platform section for this platform
-    lab.py task [kind]       print the task JSON (kind: patch (default), tiny, image, colors, landscape)
+    lab.py task [kind]       print the task JSON (kind: patch (default), tiny, image, colors, landscape, airpatch)
     lab.py preview [kind]    write out/<kind>.png, the blueprint as the map will show it
-    landscape is built on a glass platform in the air (lab.py platform landscape)
+    landscape and airpatch (the patch, air placed) are built on a glass platform in the air (lab.py platform landscape)
 """
 import base64
 import json
 import sys
 
 KIND = sys.argv[2] if len(sys.argv) > 2 else "patch"
-GLASS_KINDS = {"landscape"}      # built on a glass floor in the air, with settings.airplace
+GLASS_KINDS = {"landscape", "airpatch"}   # built on a glass floor in the air, with settings.airplace
 GLASS = KIND in GLASS_KINDS
 GLASS_Y = -30                    # the glass layer, 30 blocks above the superflat ground
 A, B = 0, 0

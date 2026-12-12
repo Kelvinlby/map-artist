@@ -158,6 +158,37 @@ final class Hands {
 		return 0;
 	}
 
+	/**
+	 * Printer placing: keeps the block hotbar slots stocked with the items wanted most nearby, without selecting any (the
+	 * place engine selects per placement). {@code demand} is item key -> placements waiting for it. At most one move
+	 * goes out per call; a slot is only taken from an item wanted less than the one moving in. Returns true when a move
+	 * went out.
+	 */
+	static boolean stage(Object owner, Map<String, Integer> demand, List<String> tools) {
+		if (demand.isEmpty() || INVENTORY.hasActiveRequest()) return false;
+		int[] slots = blockHotbar(tools);
+		String[] held = new String[slots.length];
+		for (int i = 0; i < slots.length; i++) {
+			held[i] = usable(slots[i], tools) ? plugin.kelvinlby.mapartist.build.io.Items.key(itemId(Hotbar.stack(Hotbar.HOTBAR_START + slots[i]))) : "?";
+		}
+		Sweep.Stage move = Sweep.stage(held, demand, k -> source(k) >= 0);
+		if (move == null) return false;
+		String want = move.item();
+		int target = slots[move.slot()];
+		INVENTORY.submit(InventoryActionRequest.builder().owner(owner).priority(INVENTORY_PRIORITY)
+			.actions(new MoveToHotbarSlot(source(want), MoveToHotbarAction.from(target))).build());
+		return true;
+	}
+
+	/** The main-inventory slot of a stack counting as the item key, -1 when none. */
+	private static int source(String key) {
+		for (int slot = Hotbar.MAIN_START; slot <= Hotbar.MAIN_END; slot++) {
+			String id = itemId(Hotbar.stack(slot));
+			if (id != null && !Inventory.protectedItem(id) && key.equals(plugin.kelvinlby.mapartist.build.io.Items.key(id))) return slot;
+		}
+		return -1;
+	}
+
 	/** Whether a stack of the item sits in a block slot of the hotbar the edit may use. */
 	static boolean inBlockHotbar(String itemId, List<String> tools) {
 		for (int h : blockHotbar(tools)) {
