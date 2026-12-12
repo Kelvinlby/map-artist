@@ -393,6 +393,7 @@ Safe points:
 * The best moment is `SERVICE_STOP`, which the bot reaches once per load anyway.
 * Eat **before** a load if the hunger predicted for that load (exhaustion: sprinting 0.1 per meter, mining 0.005 per block, jumping 0.2) would take food to 7 or below. Otherwise eat when one item fits without waste.
 * Prefer high-saturation food in `foodChest`: golden carrots give 6 food + 14.4 saturation. A whole build (~37 km sprinting, ~7 500 blocks mined) burns about 1 000 food points, roughly 50 golden carrots. That is less than one stack, but `foodReserve` triggers one refill on the way.
+* **Eating never clicks a block.** Eating is a held right click, and ZenithProxy still traces the crosshair: a right click with a block in it clicks that block first. So while eating the bot looks where nothing clickable is in reach (down, the four sides, then up; levers, buttons, doors, chests, dispensers count as clickable). Eating at the depot with the crosshair on the xp bath's lever once flipped the lever at every meal and left the bath running.
 
 ### 6.4 Tool policy
 
