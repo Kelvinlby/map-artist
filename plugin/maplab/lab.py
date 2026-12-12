@@ -128,10 +128,10 @@ def platform(kind):
 
 
 def kit():
-    """The dump chest: pickaxes, shovels (Silk Touch, so grass, dirt and clay drop themselves) and axes, all mending and
-    part worn so the xp bath gets used, and totems."""
-    ench = {"minecraft:unbreaking": 3, "minecraft:efficiency": 5, "minecraft:mending": 1}
-    tools = [("diamond_pickaxe", ench)] * 3 + [("diamond_shovel", {**ench, "minecraft:silk_touch": 1})] * 2 + [("diamond_axe", ench)] * 2
+    """The dump chest: pickaxes, shovels and axes, all Silk Touch (every mined block drops itself: grass, clay, leaves,
+    packed ice, mushroom stems, nylium...), mending and part worn so the xp bath gets used, and totems."""
+    ench = {"minecraft:unbreaking": 3, "minecraft:efficiency": 5, "minecraft:mending": 1, "minecraft:silk_touch": 1}
+    tools = [("diamond_pickaxe", ench)] * 3 + [("diamond_shovel", ench)] * 2 + [("diamond_axe", ench)] * 2
     items = [{"Slot": i, "id": "minecraft:" + t, "count": 1, "components": {"minecraft:enchantments": e, "minecraft:damage": TOOL_DAMAGE}}
              for i, (t, e) in enumerate(tools)]
     return items + [{"Slot": len(tools) + i, "id": "minecraft:totem_of_undying", "count": 1} for i in range(4)]

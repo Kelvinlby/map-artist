@@ -227,7 +227,8 @@ VERIFY             §5.6
   * `ALL`: always mine.
   * `NONE`: never mine; the depot then needs about 16 000+ blocks.
   Dead columns are harmless where they stand: they are north of the band, outside every later update disc.
-* **Collecting drops:** the pickup box is the player's hitbox grown by 1 / 0.5 / 1 blocks (`Player.aiStep`), so drops 4 blocks away are not collected. After a segment's mining, `COLLECT` walks over every item entity in the segment that the entity cache shows, nearest first, then returns. Drops despawn after 5 minutes. Skip `COLLECT` for drops of types the plan no longer needs.
+* **Collecting drops: no block is ever lost.** The pickup box is the player's hitbox grown by 1 / 0.5 / 1 blocks (`Player.aiStep`), so a drop is taken from a standing cell within one block of it whose feet are at most 2.3 below and 0.5 above it; on a built band a drop often rests on a column too tall to climb and is reached from a neighbouring column. After every load, `COLLECT` takes **every** item entity in the whole trip's area plus 4 blocks, nearest first, trying up to 4 standing cells per drop; a drop still there is logged as left behind. With no room left, the bot deposits at the depot and comes back for the rest. Drops despawn after 5 minutes, longer than a load.
+* **Silk Touch tools** keep every mined block whole: without it grass and mycelium drop dirt, stone drops cobblestone, clay drops balls, mushroom blocks drop mushrooms, nylium drops netherrack, and leaves, packed ice and glass drop nothing, so their stock would shrink with every re-level.
 * **Unstable blocks** (avoid in the palette; if used, place them as late as possible and re-check in `AUDIT`):
   * dirt next to grass turns into grass (use coarse dirt);
   * concrete powder next to water turns into concrete;

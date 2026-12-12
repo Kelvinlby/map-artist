@@ -28,11 +28,10 @@ case "${1:-}" in
   start|restart|stop) "$WALKLAB/lab.sh" "$1" ;;
   mc) shift; "$WALKLAB/lab.sh" mc "$@" ;;
   platform)
-    "$WALKLAB/lab.sh" mc "tp WalkBot 0 -60 84" ; sleep 1
     python3 -I "$LAB/lab.py" platform "${2:-patch}" > "$OUT/platform.mcfunction"
     while IFS= read -r c; do "$WALKLAB/lab.sh" mc "$c"; sleep 0.05; done < "$OUT/platform.mcfunction"
     sleep 2
-    "$WALKLAB/lab.sh" mc "clear WalkBot" "effect clear WalkBot" "tp WalkBot 0 -60 84"
+    "$WALKLAB/lab.sh" mc "clear WalkBot" "effect clear WalkBot" "$(tail -1 "$OUT/platform.mcfunction")"   # lab.py ends with the tp to the spawn
     echo "platform built ($(wc -l < "$OUT/platform.mcfunction") commands)" ;;
   task)
     api PUT settings -d '{"enabled": true}' >/dev/null

@@ -383,10 +383,17 @@ final class BuildPhase {
 		};
 	}
 
+	/**
+	 * COLLECT after every load: every drop (nothing is left to despawn, whatever the plan still needs) in the whole
+	 * trip's area plus a margin for drops that bounce, from the floor to above the top layer.
+	 */
 	private static void collect(Run r) {
 		Cell cell = r.record.task.cell();
 		int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-		for (ColumnEdit e : r.load.edits()) {
+		List<ColumnEdit> all = new ArrayList<>();
+		if (r.loads != null) for (Load l : r.loads) all.addAll(l.edits());
+		else all.addAll(r.load.edits());
+		for (ColumnEdit e : all) {
 			int x = cell.blockX(MapGeometry.px(e.key())), z = cell.blockZ(MapGeometry.py(e.key()));
 			minX = Math.min(minX, x);
 			maxX = Math.max(maxX, x);
@@ -397,13 +404,20 @@ final class BuildPhase {
 			r.go(State.AUDIT);
 			return;
 		}
-		BlockPos min = new BlockPos(minX, cell.groundY() - 1, minZ), max = new BlockPos(maxX, cell.groundY() + 3, maxZ);
-		Set<String> wanted = new HashSet<>(r.remainingDemand == null ? Set.of() : r.remainingDemand.keySet());
-		wanted.add(r.record.task.filler);
-		wanted.add(BuildPlanner.DIRT);
-		Status s = r.drive("collect", () -> new Collector(r.ctx(), min, max, wanted));
+		final int M = 4;
+		BlockPos min = new BlockPos(minX - M, cell.surfaceY(-1) - 1, minZ - M), max = new BlockPos(maxX + M, cell.surfaceY(3) + 3, maxZ + M);
+		Status s = r.drive("collect", () -> new Collector(r.ctx(), min, max, null));
 		if (s == Status.FAILED) r.warn("collect: " + r.finished.failure(), null);
 		if (s != Status.RUNNING) {
+			if (r.finished instanceof Collector c && c.left() > 0) {
+				if (Inventory.freeBlockSlots() == 0) {
+					// no room for them: deposit at the depot, then this load's EDIT (all done, so quick) and COLLECT again
+					r.warn("collect: inventory full, depositing before the rest", Map.of("drops", c.left()));
+					r.go(State.SERVICE_STOP);
+					return;
+				}
+				r.warn("collect: drops left behind", Map.of("drops", c.left()));
+			}
 			r.auditRounds = 0;
 			r.go(State.AUDIT);
 		}
