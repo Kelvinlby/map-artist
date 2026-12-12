@@ -92,7 +92,7 @@ export function ThemeSwitch() {
 
 // ---- modal ----
 
-export function Modal({ title, children, footer, onClose }: { title: string; children: ReactNode; footer?: ReactNode; onClose: () => void }) {
+export function Modal({ title, children, footer, size, onClose }: { title: string; children: ReactNode; footer?: ReactNode; size?: 'wide'; onClose: () => void }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     addEventListener('keydown', key);
@@ -100,7 +100,7 @@ export function Modal({ title, children, footer, onClose }: { title: string; chi
   }, [onClose]);
   return (
     <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`modal ${size ?? ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head"><h2>{title}</h2></div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}

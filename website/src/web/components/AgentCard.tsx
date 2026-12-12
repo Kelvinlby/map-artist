@@ -11,7 +11,8 @@ import { api, errorText } from '../api.ts';
 import { useBlueprints, paintMap, RGBA } from './blueprints.ts';
 import { phaseOf, TERMINAL } from './phases.ts';
 import { AccountPanel, PlayerHead } from './AgentAccount.tsx';
-import { Icon, timeAgo, toast } from './ui.tsx';
+import { Icon, Modal, timeAgo, toast } from './ui.tsx';
+import { COLOR_BY_ID, MAP_COLORS, packedToRgb } from '../../shared/map-colors.ts';
 
 /** Platform view, relative to the cell's center: x in [-66, 66), z in [-66, 194): the cell, the north strip, the lane to row 255. */
 const VIEW_W = 132;
@@ -51,17 +52,19 @@ export function AgentCard({ agent: a, map, me }: Props) {
   const percent = task ? Math.floor((task.pixelsVerified / BLUEPRINT_BYTES) * 100) : 0;
   const [open, setOpen] = useState(false);
 
-  // A click anywhere on the card that is not on a control (or inside a modal opened from it) toggles the details.
+  // A click anywhere on the card that is not on a control (or inside a modal opened from it) opens the details.
   const onCardClick = (e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (!e.currentTarget.contains(target)) return;
-    if (target.closest('button, a, input, select, textarea, label, [role="dialog"], .modal, .supplies')) return;
+    if (target.closest('button, a, input, select, textarea, label, [role="dialog"], .backdrop')) return;
     if (window.getSelection()?.toString()) return;
-    setOpen((o) => !o);
+    setOpen(true);
   };
 
   return (
-    <div className={`card agent-card ${open ? 'open' : ''}`} onClick={onCardClick}>
+    <>
+    {open && <SuppliesModal name={a.name} inv={a.status?.inventory} running={running} onClose={() => setOpen(false)} />}
+    <div className="card agent-card" onClick={onCardClick}>
       <div className="agent-top">
         <PlayerHead uuid={a.status?.account?.uuid ?? p?.uuid} fallback={a.name} size={30} />
         <div className="grow" style={{ minWidth: 0 }}>
@@ -73,10 +76,6 @@ export function AgentCard({ agent: a, map, me }: Props) {
         </div>
         <span className={`badge ${link} ${a.link === 'connecting' ? 'pulse' : ''}`}>{linkText}</span>
         {task && <span className={`badge plain ${task.state === 'DONE' ? 'ok' : task.state === 'FAILED' ? 'bad' : task.paused ? 'warn' : 'accent'}`}>{task.state}</span>}
-        <button className="btn sm icon ghost" aria-expanded={open} title={open ? 'Hide materials and tools' : 'Show materials and tools'}
-          aria-label={open ? 'Hide materials and tools' : 'Show materials and tools'} onClick={() => setOpen((o) => !o)}>
-          <Icon name={open ? 'up' : 'down'} size={16} />
-        </button>
       </div>
       <div className="agent-body">
         <div>
@@ -102,7 +101,6 @@ export function AgentCard({ agent: a, map, me }: Props) {
           </div>
         </div>
       </div>
-      {open && <Supplies inv={a.status?.inventory} running={running} />}
       <AccountPanel agent={a} me={me} />
       <div className="agent-foot">
         <div className="kv">
@@ -136,6 +134,7 @@ export function AgentCard({ agent: a, map, me }: Props) {
         )}
       </div>
     </div>
+    </>
   );
 }
 
@@ -421,80 +420,108 @@ function MapView({ colors, blueprint }: { colors: Uint8Array | null; blueprint: 
   return <canvas ref={ref} width={px} height={px} className="map-canvas" style={{ width: MAP_PX, height: MAP_PX }} />;
 }
 
-/** An item id or color token as a short label: "red concrete", "any color 28". */
+/** Map color id for every block item id of the color table (doc/map-colors.md). */
+const COLOR_OF_ITEM: ReadonlyMap<string, number> = new Map(MAP_COLORS.flatMap((c) => c.blocks.map((b) => [`minecraft:${b}`, c.id] as const)));
+
+/** The map color an item id or color token stands for, or null. */
+function colorOf(key: string): number | null {
+  const m = /^color:(\d+)$/.exec(key);
+  if (m) return Number(m[1]);
+  return COLOR_OF_ITEM.get(key) ?? null;
+}
+
+/** An item id or color token as a short label: "red concrete", "any color_red block". */
 function itemName(key: string): string {
   const m = /^color:(\d+)$/.exec(key);
-  if (m) return `any color ${m[1]}`;
+  if (m) return `any ${(COLOR_BY_ID.get(Number(m[1]))?.name ?? `color ${m[1]}`).replace(/^COLOR_/, '').toLowerCase().replaceAll('_', ' ')} block`;
   return key.replace(/^minecraft:/, '').replaceAll('_', ' ');
 }
 
-/** Swatch for a color token (the color's normal shade), else nothing. */
-function Swatch({ item }: { item: string }) {
-  const m = /^color:(\d+)$/.exec(item);
-  if (!m) return null;
-  const p = (Number(m[1]) * 4 + 2) * 4;
-  return <span className="item-swatch" style={{ background: `rgb(${RGBA[p]}, ${RGBA[p + 1]}, ${RGBA[p + 2]})` }} />;
+/** The color card of the map art converter: the color's three shades, or an empty card for items without a color. */
+function ColorCard({ item }: { item: string }) {
+  const id = colorOf(item);
+  const color = id === null ? undefined : COLOR_BY_ID.get(id);
+  if (!color) return <span className="swatch none" aria-hidden="true" />;
+  return (
+    <span className="swatch" title={color.name.toLowerCase().replaceAll('_', ' ')}>
+      {[2, 1, 0].map((s) => { const rgb = packedToRgb(color.id * 4 + s)!; return <span key={s} style={{ background: `rgb(${rgb.join(',')})` }} />; })}
+    </span>
+  );
 }
 
 const fmt = (n: number | undefined) => (n === undefined ? '–' : n.toLocaleString());
 
 /**
- * The expanded part of a card: the build materials (carried, in the restock chests as last read, still needed by the
- * remaining trips) and every tool carried with its durability.
+ * The agent's details: the build materials (carried, in the restock chests as last read, still needed by the remaining
+ * trips) and every tool carried with its durability.
  */
-function Supplies({ inv, running }: { inv: InventoryStatus | null | undefined; running: boolean }) {
-  if (!inv) return <div className="supplies faint tiny">No inventory: the agent is offline or cannot run tasks.</div>;
+function SuppliesModal({ name, inv, running, onClose }: { name: string; inv: InventoryStatus | null | undefined; running: boolean; onClose: () => void }) {
+  return (
+    <Modal title={`${name}: materials and tools`} size="wide" onClose={onClose} footer={<button className="btn" onClick={onClose}>Close</button>}>
+      {inv ? <Supplies inv={inv} running={running} /> : <p className="muted" style={{ margin: 0 }}>No inventory: the agent is offline or cannot run tasks.</p>}
+    </Modal>
+  );
+}
+
+function Supplies({ inv, running }: { inv: InventoryStatus; running: boolean }) {
   const chests = inv.chests ?? null;
   const needed = inv.needed ?? null;
   const keys = [...new Set([...Object.keys(needed ?? {}), ...Object.keys(chests ?? {}), ...Object.keys(inv.items)])]
     .sort((x, y) => (needed?.[y] ?? 0) - (needed?.[x] ?? 0) || x.localeCompare(y));
   return (
     <div className="supplies">
-      <div className="canvas-label">Materials</div>
-      {keys.length === 0 ? (
-        <div className="faint tiny">Nothing carried{running ? '; chest counts appear once the bot reads its restock chests' : ''}.</div>
-      ) : (
-        <table className="table compact">
-          <thead>
-            <tr><th>Item</th><th className="num">Carried</th><th className="num" title="Restock chests, as last read during this task">In chests</th><th className="num" title="Estimated blocks the remaining trips still place">Needed</th></tr>
-          </thead>
-          <tbody>
-            {keys.map((k) => {
-              const have = (inv.items[k] ?? 0) + (chests?.[k] ?? 0);
-              const need = needed?.[k];
-              const short = chests !== null && k in chests && need !== undefined && have < need;
+      <section>
+        <h3>Materials</h3>
+        {keys.length === 0 ? (
+          <p className="faint small">Nothing carried{running ? '; chest counts appear once the bot reads its restock chests' : ''}.</p>
+        ) : (
+          <table className="table compact">
+            <thead>
+              <tr><th>Block</th><th className="num">Carried</th><th className="num" title="Restock chests, as last read during this task">In chests</th><th className="num" title="Estimated blocks the remaining trips still place">Needed</th></tr>
+            </thead>
+            <tbody>
+              {keys.map((k) => {
+                const have = (inv.items[k] ?? 0) + (chests?.[k] ?? 0);
+                const need = needed?.[k];
+                const short = chests !== null && k in chests && need !== undefined && have < need;
+                return (
+                  <tr key={k} className={short ? 'short' : undefined} title={short ? `Short by about ${(need - have).toLocaleString()}` : undefined}>
+                    <td><span className="item-cell"><ColorCard item={k} /><span>{itemName(k)}</span></span></td>
+                    <td className="num">{fmt(inv.items[k])}</td>
+                    <td className="num">{chests ? fmt(chests[k]) : '–'}</td>
+                    <td className="num">{fmt(need)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        <p className="faint small">
+          {running && !chests ? 'Chest counts appear once the bot reads its restock chests. ' : ''}
+          {running ? 'In chests is what the bot last saw in each restock chest; needed is an estimate for the remaining trips, with mined blocks reused. Red: carried and in chests together fall short.' : 'Chest counts and needs are known only while a task runs.'}
+        </p>
+      </section>
+      <section>
+        <h3>Tools</h3>
+        {inv.tools.length === 0 ? <p className="faint small">No tools carried.</p> : (
+          <div className="tools">
+            {inv.tools.map((t, i) => {
+              const f = t.maxDurability > 0 ? t.durability / t.maxDurability : 0;
               return (
-                <tr key={k} className={short ? 'short' : undefined} title={short ? `Short by about ${(need - have).toLocaleString()}` : undefined}>
-                  <td><Swatch item={k} />{itemName(k)}</td>
-                  <td className="num">{fmt(inv.items[k])}</td>
-                  <td className="num">{chests ? fmt(chests[k]) : '–'}</td>
-                  <td className="num">{fmt(need)}</td>
-                </tr>
+                <div key={i} className="tool">
+                  <span className="tool-name">{itemName(t.item)}{t.mending && <span className="faint"> · mending</span>}</span>
+                  <div className={`progress ${f < 0.1 ? 'bad' : f < 0.3 ? 'warn' : ''}`}><div style={{ width: `${Math.round(f * 100)}%` }} /></div>
+                  <span className="num">{t.durability.toLocaleString()} / {t.maxDurability.toLocaleString()}</span>
+                </div>
               );
             })}
-          </tbody>
-        </table>
-      )}
-      {running && !chests && keys.length > 0 && <div className="faint tiny">Chest counts appear once the bot reads its restock chests.</div>}
-      <div className="canvas-label" style={{ marginTop: 12 }}>Tools</div>
-      {inv.tools.length === 0 ? <div className="faint tiny">No tools carried.</div> : (
-        <div className="tools">
-          {inv.tools.map((t, i) => {
-            const f = t.maxDurability > 0 ? t.durability / t.maxDurability : 0;
-            return (
-              <div key={i} className="tool">
-                <span className="tool-name">{itemName(t.item)}{t.mending && <span className="faint"> · mending</span>}</span>
-                <div className={`progress ${f < 0.1 ? 'bad' : f < 0.3 ? 'warn' : ''}`}><div style={{ width: `${Math.round(f * 100)}%` }} /></div>
-                <span className="num tiny">{t.durability.toLocaleString()}/{t.maxDurability.toLocaleString()}</span>
-              </div>
-            );
-          })}
+          </div>
+        )}
+        <div className="kv" style={{ marginTop: 12 }}>
+          <span>Food <b>{inv.food}</b></span>
+          <span>Totem <b>{inv.totem ? 'yes' : 'no'}</b></span>
         </div>
-      )}
-      <div className="kv" style={{ marginTop: 10 }}>
-        <span>Food <b>{inv.food}</b></span>
-        <span>Totem <b>{inv.totem ? 'yes' : 'no'}</b></span>
-      </div>
+      </section>
     </div>
   );
 }
