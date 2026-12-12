@@ -701,11 +701,6 @@ public final class ColumnEditor implements Activity {
 			opFailed("could not airplace " + op.item());
 			return;
 		}
-		if (playerIn(target)) {
-			// the server refuses a block inside a player (a watching spectator, too): try this column again later
-			postpone("a player is in " + target.toShortString());
-			return;
-		}
 		int held = Hands.holdItem(this, op.item(), ctx.settings.tools, rotate);
 		if (held < 0) {
 			fail("missing " + op.item(), op.item());
@@ -733,40 +728,6 @@ public final class ColumnEditor implements Activity {
 		client.sendAsync(ServerboundPunchPacket.INSTANCE);
 		clicks++;
 		ticks = 0;
-	}
-
-	/** Whether another player's hitbox (0.6 x 1.8) overlaps the block. */
-	private static boolean playerIn(BlockPos pos) {
-		AABB block = new AABB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1);
-		var self = CACHE.getPlayerCache().getThePlayer();
-		for (var e : CACHE.getEntityCache().getEntities().values()) {
-			if (e == null || e == self || e.getEntityType() != org.geysermc.mcprotocollib.protocol.data.game.entity.type.EntityType.PLAYER) continue;
-			AABB body = new AABB(e.getX() - 0.3, e.getY(), e.getZ() - 0.3, e.getX() + 0.3, e.getY() + 1.8, e.getZ() + 0.3);
-			if (body.intersects(block)) return true;
-		}
-		return false;
-	}
-
-	/**
-	 * Moves the current column to the end of the load (at most {@link #MAX_REQUEUES} times, then it is skipped and left
-	 * to AUDIT) and goes on with the next one.
-	 */
-	private void postpone(String why) {
-		ColumnEdit e = edits.get(index);
-		if (requeues.merge(e.key(), 1, Integer::sum) > MAX_REQUEUES) {
-			nextColumn(why);
-			return;
-		}
-		LOG.info("ColumnEditor: column {},{} later ({})", MapGeometry.px(e.key()), MapGeometry.py(e.key()), why);
-		edits.add(e);
-		index++;
-		touched = false;
-		ops = 0;
-		fails = 0;
-		walks = 0;
-		badStands.clear();
-		op = null;
-		phase = Phase.PLAN;
 	}
 
 	/** The column key of a block of the cell. */
