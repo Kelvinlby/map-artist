@@ -49,7 +49,7 @@ public class MapArtistConfig {
         /** The xp bath of doc/platform.md §3 is built (feet block {@code (128a-3, groundY+1, 128b+76)}). */
         public boolean xpBath = false;
         /** Filler item for supports and references; restock chest R0 holds it. */
-        public String filler = "minecraft:cobblestone";
+        public String filler = "minecraft:resin_block";
     }
 
     /**

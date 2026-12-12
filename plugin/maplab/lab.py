@@ -3,16 +3,16 @@
 
     lab.py platform [kind]   print the server console commands that build and stock the platform
     lab.py config [kind]     print the plugin config's platform section for this platform
-    lab.py task [kind]       print the task JSON (kind: patch (default), tiny, image, colors, landscape, airpatch)
+    lab.py task [kind]       print the task JSON (kind: patch (default), tiny, image, colors, aircolors, landscape, airpatch)
     lab.py preview [kind]    write out/<kind>.png, the blueprint as the map will show it
-    landscape and airpatch (the patch, air placed) are built on a glass platform in the air (lab.py platform landscape)
+    landscape, airpatch (the patch, air placed) and aircolors (colors, air placed) are built on a glass platform in the air (lab.py platform landscape)
 """
 import base64
 import json
 import sys
 
 KIND = sys.argv[2] if len(sys.argv) > 2 else "patch"
-GLASS_KINDS = {"landscape", "airpatch"}   # built on a glass floor in the air, with settings.airplace
+GLASS_KINDS = {"landscape", "airpatch", "aircolors"}   # built on a glass floor in the air, with settings.airplace
 GLASS = KIND in GLASS_KINDS
 GLASS_Y = -30                    # the glass layer, 30 blocks above the superflat ground
 A, B = 0, 0
@@ -51,7 +51,7 @@ TOKEN_KINDS = {"landscape"}      # palette and restock chests by color ("color:N
 
 # blocks that do not drop themselves to a plain tool (only the shovel has Silk Touch): stocked fully, since mining eats them
 NO_SELF_DROP = {"minecraft:" + b for b in ("mushroom_stem", "packed_ice", "oak_leaves", "crimson_nylium", "warped_nylium")}
-FILLER = "minecraft:cobblestone"
+FILLER = "minecraft:resin_block"   # supports and references (any block with a map color; resin drops itself)
 MAP, PANE = "minecraft:map", "minecraft:glass_pane"
 
 # stations (doc/platform.md §2)
@@ -63,7 +63,7 @@ SPAWN = (CX - 2, Y1, CZ + 80)
 def palette(kind):
     if kind in TOKEN_KINDS:
         return {c: f"color:{c}" for c in ALL_COLORS}
-    return ALL_COLORS if kind in ("colors", "landscape") else PALETTE
+    return ALL_COLORS if kind in ("colors", "aircolors", "landscape") else PALETTE
 
 
 def restock(kind):
@@ -118,13 +118,15 @@ def platform(kind):
     z0, z1 = CZ - 72, CZ + 200         # north strip .. end of the lane
     c = [f"forceload add {x0} {z0} {x1} {z1}", "difficulty peaceful", "gamerule spawn_mobs false", "gamerule spawn_monsters false",
          "gamerule keep_inventory false", "kill @e[type=!player,type=!experience_orb]"]
+    # the superflat ground restored (a ground run's blocks would show through the glass) and the air above it cleared
+    # (a glass platform left from an air-placed run would cover a ground run's map)
+    ground = -61
+    c += fill_boxes(x0, x1, ground + 1, ground + 12, z0, z1, "air")
+    c += fill_boxes(x0, x1, GLASS_Y, GLASS_Y + 14, z0, z1, "air")
+    c += fill_boxes(x0, x1, ground - 2, ground - 1, z0, z1, "dirt")
+    c += fill_boxes(x0, x1, ground, ground, z0, z1, "grass_block")
     if GLASS:
-        c += fill_boxes(x0, x1, GLASS_Y + 1, GLASS_Y + 14, z0, z1, "air")
         c += fill_boxes(x0, x1, GLASS_Y, GLASS_Y, z0, z1, "glass")
-    else:
-        c += fill_boxes(x0, x1, G + 1, G + 12, z0, z1, "air")
-        c += fill_boxes(x0, x1, G - 2, G - 1, z0, z1, "dirt")
-        c += fill_boxes(x0, x1, G, G, z0, z1, "grass_block")
     # stations
     c.append(chest(DUMP, kit(), "east"))
     c.append(chest(FOOD, stacks("minecraft:golden_carrot", 9), "east"))
@@ -137,7 +139,7 @@ def platform(kind):
             items = stacks(main, 14) + [{**x, "Slot": x["Slot"] + 14} for x in stacks(alt, 13)] if alt else stacks(main, 27)
             c.append(chest(pos, items, "west"))
             continue
-        n = 4 if item in (MAP, PANE) else 27 if kind != "colors" or item in NO_SELF_DROP else 6
+        n = 4 if item in (MAP, PANE) else 27                     # every block chest full
         c.append(chest(pos, stacks(item, n), "west"))
     c += bath()
     sx, sy, sz = SPAWN
@@ -302,7 +304,7 @@ def blueprint(kind):
         return base64.b64encode(bytes(landscape())).decode()
     if kind == "image":
         return base64.b64encode(bytes(image())).decode()
-    if kind == "colors":
+    if kind in ("colors", "aircolors"):
         return base64.b64encode(bytes(all_colors())).decode()
     bp = bytearray([GRASS * 4 + 1] * 16384)
     colors = [8, 25, 28, 29]

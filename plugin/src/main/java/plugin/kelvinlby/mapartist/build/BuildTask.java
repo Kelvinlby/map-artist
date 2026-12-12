@@ -22,7 +22,7 @@ public class BuildTask {
 	/** Item id -> the one chest holding it: every palette item, the filler item, {@code minecraft:map}, {@code minecraft:glass_pane}. */
 	public Map<String, BlockPos> restockChests = new LinkedHashMap<>();
 	/** Item id used as filler (supports and references; any non-NONE block). Must have a restock chest. */
-	public String filler = "minecraft:cobblestone";
+	public String filler = "minecraft:resin_block";
 	/** The bot's original items go here; tools and totems come from here. */
 	public BlockPos dumpChest;
 	public BlockPos foodChest;

@@ -34,7 +34,7 @@ view (`player.platformPos`), so the platform's place in the world stays unknown.
 `plugins/map-artist/config.json` on the agent holds, next to `api`:
 
 ```json
-"platform": {"configured": true, "a": 2, "b": -1, "groundY": -61, "airplace": false, "xpBath": true, "filler": "minecraft:cobblestone"}
+"platform": {"configured": true, "a": 2, "b": -1, "groundY": -61, "airplace": false, "xpBath": true, "filler": "minecraft:resin_block"}
 ```
 
 | field | meaning |
@@ -93,7 +93,7 @@ Snapshot of runtime state.
     "pixelsVerified": 3640, "defects": 0, "mapId": 4711, "paused": null, "metersWalked": 5210
   },
   "inventory": {
-    "items": {"minecraft:red_concrete": 192, "minecraft:cobblestone": 64},
+    "items": {"minecraft:red_concrete": 192, "minecraft:resin_block": 64},
     "tools": [{"item": "minecraft:diamond_pickaxe", "durability": 1402, "maxDurability": 1561, "mending": true}],
     "food": 48,
     "totem": true
