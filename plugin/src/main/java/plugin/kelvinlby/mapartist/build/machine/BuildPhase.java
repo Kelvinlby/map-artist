@@ -180,11 +180,15 @@ final class BuildPhase {
 		switch (r.stage) {
 			case 0 -> {
 				Set<String> keep = loadItems(r);
+				// of a color the load places, keep what its columns can use (one block each) plus a margin: blocks mined
+				// back from recycled columns would otherwise fill the slots the load's other colors need
+				Map<String, Integer> gross = grossColors(r);
 				Map<BlockPos, Map<String, Integer>> byChest = new LinkedHashMap<>();
 				for (Map.Entry<String, Integer> e : Inventory.blocks().entrySet()) {
 					String item = e.getKey();
 					int carried = e.getValue(), keepN;
-					if (keep.contains(item)) keepN = Integer.MAX_VALUE;
+					if (keep.contains(item)) keepN = gross.getOrDefault(item, 0) + BuildPlanner.STACK / 4
+						+ r.load.withdraw().getOrDefault(item, 0);
 					else if (item.equals(t.filler) || item.equals(BuildPlanner.DIRT)) keepN = BuildPlanner.STACK;
 					else keepN = 0;
 					if (carried <= keepN) continue;
@@ -285,7 +289,8 @@ final class BuildPhase {
 	 * or before a resume): every column of the load needs at most one block of its own color, so each color is topped up
 	 * to the number of the load's columns wanting it (bounded by the chest), while the block slots allow.
 	 */
-	private static void topUpColors(Run r, Map<String, Integer> want) {
+	/** Per palette item, the load's columns that want its color (each needs at most one block of it). */
+	private static Map<String, Integer> grossColors(Run r) {
 		BuildTask t = r.record.task;
 		Map<String, Integer> gross = new java.util.TreeMap<>();
 		for (ColumnEdit e : r.load.edits()) {
@@ -293,6 +298,11 @@ final class BuildPhase {
 			String item = t.palette.get(e.want().color());
 			if (item != null) gross.merge(item, 1, Integer::sum);
 		}
+		return gross;
+	}
+
+	private static void topUpColors(Run r, Map<String, Integer> want) {
+		Map<String, Integer> gross = grossColors(r);
 		Map<String, Integer> after = new HashMap<>(Inventory.blocks());
 		want.forEach((k, v) -> after.merge(k, v, Integer::sum));
 		int slots = 0;
