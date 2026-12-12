@@ -94,6 +94,7 @@ final class BuildPhase {
 			case SCARCE -> planner.scarce(trip, planner.dyingColumns(trip, view), view, stock(r));
 		};
 		r.loads = planner.loads(trip, r.req, recycle, view, Inventory.blocks());
+		keepBand(r);
 		LOG.info("MapArtist: trip {}/{} rows {}..{}: {} loads, {} recycled columns", trip.index() + 1, trips.size(),
 			trip.firstRow(), trip.lastRow(), r.loads.size(), recycle.size());
 		if (rec.holdRow >= 0 || r.loads.isEmpty()) {
@@ -104,6 +105,30 @@ final class BuildPhase {
 		}
 		rec.loadIndex = Math.min(Math.max(0, rec.loadIndex), r.loads.size() - 1);
 		startLoad(r, r.loads.get(rec.loadIndex));
+	}
+
+	/**
+	 * Tells the walker which blocks are the trip's own work, so walks go round them instead of digging through (grass
+	 * mines in a tick with the kit's shovel, so a path through the band cost nothing, and every block dug out had to be
+	 * placed again before its drop was collected: loads ran out of grass). Kept: for each required column, the block at
+	 * its wanted surface, and on the ground every block from the hole level up to it.
+	 */
+	static void keepBand(Run r) {
+		Cell cell = r.record.task.cell();
+		Map<Long, Integer> tops = new HashMap<>();
+		if (r.req != null)
+			for (var e : r.req.entrySet()) {
+				int k = e.getKey();
+				long xz = ((long) cell.blockX(MapGeometry.px(k)) << 32) | (cell.blockZ(MapGeometry.py(k)) & 0xffffffffL);
+				tops.put(xz, cell.surfaceY(e.getValue().level()));
+			}
+		boolean air = cell.airplace();
+		int low = cell.surfaceY(0);
+		Map<Long, Integer> snapshot = Map.copyOf(tops);
+		plugin.kelvinlby.mapartist.navigate.walk.WalkPlanner.keep = snapshot.isEmpty() ? null : (x, y, z) -> {
+			Integer top = snapshot.get(((long) x << 32) | (z & 0xffffffffL));
+			return top != null && (air ? y == top : y >= low && y <= top);
+		};
 	}
 
 	/** {@link Load#index()} of the recovery pass's last stop: everything carried goes back into the chests. */
@@ -123,6 +148,7 @@ final class BuildPhase {
 		r.clearTrip();
 		rec.holdRow = -1;
 		r.remainingDemand = Map.of();
+		plugin.kelvinlby.mapartist.navigate.walk.WalkPlanner.keep = null; // every block comes out now
 		observe(r, null);
 		SurfaceView view = view(r);
 		List<Integer> left = planner.leftStanding(view, rec::standing);
