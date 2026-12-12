@@ -60,7 +60,6 @@ export function AgentCard({ agent: a, map, me }: Props) {
           <div className="tiny faint">
             {p?.username ?? 'no player'}
             {a.cell ? ` · cell (${a.cell.a}, ${a.cell.b}) G=${a.cell.groundY}` : ' · no home platform'}
-            {admin && a.url ? ` · ${a.url}` : ''}
           </div>
         </div>
         <span className={`badge ${link} ${a.link === 'connecting' ? 'pulse' : ''}`}>{linkText}</span>
