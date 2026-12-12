@@ -22,4 +22,4 @@ Join to watch: any 26.3 client at `127.0.0.1:25640` with a name other than `Walk
 a task runs.
 
 `lab.py` generates both the platform's console commands and the task JSON; edit it to change the cell, palette or
-blueprint. First full run (`tiny`): 3 trips, 16 384 pixels verified, 0 defects, locked map delivered, about 25 minutes.
+blueprint. Runs so far, all with 16 384 pixels verified, 0 defects and the locked map delivered: `tiny` 3 trips in about 25 minutes; `patch` 7 trips, 880 blocks placed, 200 mined, 147 holds, no supply request, in about 31 minutes.
