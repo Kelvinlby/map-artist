@@ -105,6 +105,9 @@ public final class ColumnEditor implements Activity {
 	private static final int LEAVE_PER_TICK = 16, TRAIL_GRACE = 5;
 	/** Printer sweep: reach kept in hand for a placement to count as the sweep's (the bot may be moving). */
 	private static final double SWEEP_MARGIN = 0.3;
+	/** Ticks between checks of the columns already passed; how far beyond reach they are checked. */
+	private static final int PASSED_EVERY = 10;
+	private static final double PASSED_RANGE = 2;
 	/** Printer sweep: ticks a trailing column may go without a placement of its showing before it is put back. */
 	private static final int TRAIL_STALL = 100;
 	/** Printer sweep: the walk is held back while an unsent trailing placement is this close to the edge of reach. */
@@ -142,7 +145,7 @@ public final class ColumnEditor implements Activity {
 	private long tickCount;
 	private int burstBreaks, burstPlaces, burstRefused, reverts;
 	/** Printer sweep counters: placements sent, columns left to it, columns put back, ticks the walk was held, wrong blocks. */
-	private int sweepSent, left, putBack, brakes, wrong;
+	private int sweepSent, left, putBack, brakes, wrong, missed;
 	private boolean reported;
 
 	private record Op(boolean mine, BlockPos pos, String item) {}
@@ -152,6 +155,8 @@ public final class ColumnEditor implements Activity {
 	private final List<ColumnEdit> edits;
 	private final Set<Integer> pending = new HashSet<>();
 	private final Set<Integer> edited = new HashSet<>();
+	/** Columns queued again {@link #MAX_REQUEUES} times: left to AUDIT. */
+	private final Set<Integer> givenUp = new HashSet<>();
 	private final Walker.Options walkOptions;
 	private final int[] rotate = {0};
 	private final BreakEngine breaker;
@@ -237,13 +242,15 @@ public final class ColumnEditor implements Activity {
 				if (!watch.isEmpty()) return Status.RUNNING;
 				if (!reported) {
 					reported = true;
-					LOG.info("ColumnEditor: load done in {} ticks: {} burst breaks, {} burst placements ({} refused), {} reverts{}", tickCount, burstBreaks, burstPlaces, burstRefused, reverts,
-						printer ? String.format("; printer sweep: %d sent, %d columns left to it, %d put back, %d wrong blocks, %d ticks held", sweepSent, left, putBack, wrong, brakes) : "");
+					LOG.info("ColumnEditor: load done in {} ticks: {} burst breaks, {} burst placements ({} refused), {} reverts{}{}", tickCount, burstBreaks, burstPlaces, burstRefused, reverts,
+						printer ? String.format("; printer sweep: %d sent, %d columns left to it, %d put back, %d wrong blocks, %d ticks held", sweepSent, left, putBack, wrong, brakes) : "",
+						missed > 0 ? String.format("; %d passed columns found wrong and fixed", missed) : "");
 				}
 				return Status.DONE;
 			}
 			if (Hands.deselectMap(this)) return Status.RUNNING;
 			if (printer) checkTrailing();
+			if (tickCount % PASSED_EVERY == 0) checkPassed();
 			step();
 			if (printer && (phase == Phase.PLAN || phase == Phase.WALK)) sweep();
 		} catch (Exception e) {
@@ -311,6 +318,43 @@ public final class ColumnEditor implements Activity {
 		if (again) requeue(byKey.get(w.key));
 	}
 
+	/**
+	 * Columns already passed are checked again while the bot is near them (every {@link #PASSED_EVERY} ticks, within
+	 * reach plus {@link #PASSED_RANGE}): one that does not match - a block missing (never sent, refused unseen, gone
+	 * after its watch) or of the wrong color - is fixed at once, like a watched change that failed: by the sweep when
+	 * its next block is a placement it can send, else right after the current column.
+	 */
+	private void checkPassed() {
+		if (edited.isEmpty()) return;
+		Vec3 eyes = eyes();
+		double range = Rotations.reach() + PASSED_RANGE;
+		for (int key : List.copyOf(edited)) {
+			ColumnEdit e = byKey.get(key);
+			// dead columns are only recycling, and one out of reach is left on purpose (AUDIT skips them too)
+			if (e == null || e.dead() || givenUp.contains(key) || trailing.containsKey(key) || pending.contains(key)) continue;
+			int px = MapGeometry.px(key), py = MapGeometry.py(key);
+			BlockPos top = cell.surface(px, py, e.want().level());
+			if (eyes.distanceTo(Vec3.atCenterOf(top)) > range) continue;
+			Surface s = ctx.world.at(px, py);
+			if (s == null || matches(e, s)) continue;
+			boolean underWay = false;
+			for (Watch w : watch) underWay |= w.key == key && !w.shown;
+			if (underWay) continue;
+			missed++;
+			LOG.info("ColumnEditor: passed column {},{} wrong (level {} color {}, want {} {}), fixing", px, py, s.level(), s.color(),
+				e.want().level(), e.want().any() ? "any" : e.want().color());
+			Op o = printer ? sweepOp(e) : null;
+			if (o != null && !o.mine() && sweepable(o) && requeues.getOrDefault(key, 0) < MAX_REQUEUES) {
+				requeues.merge(key, 1, Integer::sum);
+				trailing.put(key, e);
+				trailLost.remove(key);
+				trailSince.put(key, tickCount);
+			} else {
+				requeue(e);
+			}
+		}
+	}
+
 	/** Queues a column again right after the current one (at most {@link #MAX_REQUEUES} times, then it is left to AUDIT). */
 	private void requeue(ColumnEdit e) {
 		if (e == null) return;
@@ -318,6 +362,7 @@ public final class ColumnEditor implements Activity {
 		trailLost.remove(e.key());
 		trailSince.remove(e.key());
 		if (requeues.merge(e.key(), 1, Integer::sum) > MAX_REQUEUES) {
+			givenUp.add(e.key());
 			LOG.info("ColumnEditor: column {},{} left to AUDIT", MapGeometry.px(e.key()), MapGeometry.py(e.key()));
 			return;
 		}
