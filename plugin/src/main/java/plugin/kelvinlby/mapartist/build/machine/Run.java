@@ -45,6 +45,10 @@ final class Run {
 	State serviceReentry;
 	/** COLLECT was entered mid-EDIT because drops were getting old: go back to EDIT after it, not to AUDIT. */
 	boolean collectThenEdit;
+	/** COLLECT was entered on the way to (or at) the depot: back to SERVICE_STOP after it. */
+	boolean collectThenDepot;
+	/** This depot stop already went back for drops once (no collect-depot loop). */
+	boolean depotCollected;
 	/** COLLECT cleared columns over trapped drops this many times for the current load (at most 2). */
 	int uncoverRounds;
 
