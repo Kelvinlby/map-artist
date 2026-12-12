@@ -375,8 +375,6 @@ public final class ColumnEditor implements Activity {
 		}
 		// With airplace the block goes straight to its level; on the ground it is stacked one level at a time
 		BlockPos target = cell.surface(px, py, cell.airplace() ? h : s.level() + 1);
-		// level 0 sits under the floor block: a floor that shows nothing (glass, surface level -1) comes out first
-		if (cell.airplace() && h < 1 && !BlockPlacer.free(cell.surface(px, py, 1))) return new Op(true, cell.surface(px, py, 1), null);
 		if (!BlockPlacer.free(target)) return new Op(true, target, null); // A NONE block (glass, a torch...) in the way
 		String item;
 		if ((cell.airplace() || s.level() + 1 == h) && !any) {
@@ -502,6 +500,8 @@ public final class ColumnEditor implements Activity {
 	 */
 	private boolean walkToward(int px, int py, Op op) {
 		if (fails >= MAX_FAILS || walks >= MAX_WALKS) return false;
+		// a dead column is only recycling: one walk toward it, no more (behind the band it may be out of reach)
+		if (index < edits.size() && edits.get(index).dead() && walks >= 1) return false;
 		int tx = cell.blockX(px), tz = cell.blockZ(py);
 		int top = cell.surfaceY(5), bottom = cell.surfaceY(-1);
 		double best = Double.MAX_VALUE;

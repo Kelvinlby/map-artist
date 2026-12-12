@@ -33,8 +33,8 @@ public class BuildSettings {
 	 */
 	public int instantBreaks = 3;
 	/**
-	 * Airplace every block (the server must allow placing against air): each goes straight to its level, no supports;
-	 * level 0 still replaces the floor block (mined, the block placed in the hole).
+	 * Airplace every block (the server must allow placing against air): no supports, nothing dug, the platform's floor
+	 * never touched; the four levels are the four blocks above it.
 	 */
 	public boolean airplace = false;
 	/** Carry one spare non-mending pickaxe. */

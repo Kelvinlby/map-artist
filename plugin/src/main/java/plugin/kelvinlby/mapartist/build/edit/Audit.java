@@ -35,7 +35,9 @@ public final class Audit {
 	public List<ColumnEdit> mismatches(List<ColumnEdit> edits) {
 		List<ColumnEdit> out = new ArrayList<>();
 		for (ColumnEdit e : edits) {
-			if (dropped.contains(e.key())) continue;
+			// dead columns are only recycling: their pixels are on the map already, and one out of reach (behind the
+			// band) is harmless where it stands
+			if (e.dead() || dropped.contains(e.key())) continue;
 			Surface s = ctx.world.at(MapGeometry.px(e.key()), MapGeometry.py(e.key()));
 			if (s == null) {
 				out.add(e);

@@ -34,7 +34,10 @@ public class BuildTask {
 	public static class Platform {
 		/** Map cell: the map covers X [128a-64, 128a+63], Z [128b-64, 128b+63]. */
 		public int a, b;
-		/** Y of the floor block (ground, or a platform of any block). The build uses groundY-1 .. groundY+2. */
+		/**
+		 * Y of the floor block (ground, or a platform of any block). The build uses groundY-1 .. groundY+2 (digging into
+		 * the floor), or with {@code settings.airplace} the four blocks above it (the floor untouched).
+		 */
 		public int groundY;
 	}
 
@@ -47,6 +50,6 @@ public class BuildTask {
 
 	public Cell cell() {
 		boolean air = settings != null && settings.airplace;
-		return new Cell(platform.a, platform.b, platform.groundY, air);
+		return air ? new Cell(platform.a, platform.b, platform.groundY + 2, true) : new Cell(platform.a, platform.b, platform.groundY);
 	}
 }
