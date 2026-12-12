@@ -70,13 +70,13 @@ public final class Collector implements Activity {
 			}
 			WorldView.Drop next = next();
 			if (next == null) return finish();
-			BlockPos spot = spot(next);
+			BlockPos spot = tries.getOrDefault(next.entityId(), 0) >= SPOTS ? null : spot(next);
 			if (spot == null && !dug.contains(next.entityId()) && Hands.solid((int) Math.floor(next.x()), (int) Math.floor(next.y()) - 1, (int) Math.floor(next.z()))) {
 				// nothing in reach by walking (a drop in a gap or a cleared hole): one walk to its own block that may
 				// mine and scaffold its way in and out, like the editor's walks; AUDIT rebuilds what it touches
 				dug.add(next.entityId());
 				target = next;
-				tries.put(next.entityId(), SPOTS - 1);
+				tries.put(next.entityId(), SPOTS);
 				BlockPos at = BlockPos.containing(next.x(), next.y(), next.z());
 				walk = ctx.walker.walkTo(at.getX(), at.getY(), at.getZ(), digWalk());
 				ticks = 0;
@@ -84,7 +84,8 @@ public final class Collector implements Activity {
 				return Status.RUNNING;
 			}
 			if (spot == null) {
-				tries.put(next.entityId(), SPOTS); // no cell in reach of it: give up on it
+				tries.put(next.entityId(), SPOTS); // no cell in reach and no digging walk left: give up on it
+				dug.add(next.entityId());
 				Drops.abandon(next.entityId());
 				return Status.RUNNING;
 			}
@@ -106,7 +107,7 @@ public final class Collector implements Activity {
 		scaffold.add(com.zenith.mc.block.BlockRegistry.DIRT);
 		com.zenith.mc.block.Block filler = Hands.block(ctx.task.filler);
 		if (filler != null) scaffold.add(filler);
-		return new Walker.Options(Mode.BALANCED, true, true, false, false, Set.copyOf(scaffold), Set.of(), false, 10_000, true);
+		return new Walker.Options(Mode.BALANCED, true, true, false, false, Set.copyOf(scaffold), Set.of(), false, 20_000, true);
 	}
 
 	/**
@@ -117,7 +118,8 @@ public final class Collector implements Activity {
 		WorldView.Drop best = null, urgent = null;
 		long due = Drops.lifetimeMillis() / 3;
 		for (WorldView.Drop d : WorldView.drops(min, max)) {
-			if (tries.getOrDefault(d.entityId(), 0) >= SPOTS) continue;
+			// SPOTS standing cells, then the digging walk to its own block
+			if (tries.getOrDefault(d.entityId(), 0) >= SPOTS && dug.contains(d.entityId())) continue;
 			String item = Hands.id(d.item());
 			boolean map = "minecraft:filled_map".equals(item);
 			if (!map && wanted != null && !wanted.contains(item)) continue;
@@ -169,7 +171,7 @@ public final class Collector implements Activity {
 			target = null;
 			return;
 		}
-		boolean give = ticks > WALK_TICKS;
+		boolean give = ticks > (dug.contains(target.entityId()) ? 3 * WALK_TICKS : WALK_TICKS);
 		if (walk != null && walk.isDone()) {
 			Walker.Result r = walk.getNow(null);
 			if (r == null || r.outcome() != Walker.Outcome.ARRIVED) give = true;
@@ -178,7 +180,7 @@ public final class Collector implements Activity {
 		if (give) {
 			if (walk != null && !walk.isDone()) ctx.walker.cancel();
 			walk = null;
-			if (tries.getOrDefault(target.entityId(), 0) >= SPOTS) Drops.abandon(target.entityId());
+			if (dug.contains(target.entityId())) Drops.abandon(target.entityId());
 			target = null; // tries counts this cell; the next pick tries another one
 		}
 	}
