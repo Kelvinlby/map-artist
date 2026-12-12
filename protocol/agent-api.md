@@ -72,10 +72,10 @@ Snapshot of runtime state.
 Settings the website controls. `PUT` replaces all of them, saves them to the agent's config file at once, applies them, and returns the saved settings.
 
 ```json
-{"enabled": true}
+{"enabled": true, "dropDespawnSeconds": 180}
 ```
 
-`enabled` turns the map art module on or off. Local-only settings (`api.*`, `agentId`) are never readable or writable here.
+`enabled` turns the map art module on or off. `dropDespawnSeconds` (default `180`, `10..3600`) is how long the server keeps a dropped item before removing it, a server setting (vanilla: 300); the agent collects every mined block well within it. Send the whole object: a field left out takes its default. Local-only settings (`api.*`, `agentId`) are never readable or writable here.
 
 ### `PUT /v1/task`
 

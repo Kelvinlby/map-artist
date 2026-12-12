@@ -19,6 +19,8 @@ export interface AgentInfo {
 /** GET /v1/settings, PUT /v1/settings, `settings` event */
 export interface AgentSettings {
   enabled: boolean;
+  /** Seconds the server keeps a dropped item (server setting; vanilla 300); the agent collects within it. 10..3600, default 180. */
+  dropDespawnSeconds: number;
 }
 
 export interface AgentConnection {

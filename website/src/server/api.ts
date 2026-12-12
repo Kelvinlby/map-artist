@@ -107,5 +107,8 @@ function parseNewAgent(body: unknown): NewAgent | string {
 }
 
 function isSettings(body: unknown): body is AgentSettings {
-  return typeof body === 'object' && body !== null && typeof (body as AgentSettings).enabled === 'boolean';
+  if (typeof body !== 'object' || body === null) return false;
+  const s = body as AgentSettings;
+  const d = s.dropDespawnSeconds;
+  return typeof s.enabled === 'boolean' && (d === undefined || (Number.isInteger(d) && d >= 10 && d <= 3600));
 }

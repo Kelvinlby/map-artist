@@ -32,5 +32,10 @@ public class MapArtistConfig {
     public static class Settings {
         /** Whether the map art module is running. */
         public boolean enabled = false;
+        /**
+         * Seconds a dropped item lies on the ground before the server removes it (a server setting; 300 in vanilla, often
+         * shorter on busy servers). Every mined block is collected well within it. 10..3600.
+         */
+        public int dropDespawnSeconds = 180;
     }
 }

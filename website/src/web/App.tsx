@@ -63,7 +63,7 @@ export function App() {
                 <AgentRow
                   key={a.id}
                   agent={a}
-                  onToggle={act(() => api.putSettings(a.id, { enabled: !a.settings?.enabled }))}
+                  onToggle={act(() => api.putSettings(a.id, { dropDespawnSeconds: 180, ...a.settings, enabled: !a.settings?.enabled }))}
                   onCancelTask={act(async () => {
                     if (confirm(`Cancel the task on "${a.name}"?`)) await api.cancelTask(a.id);
                   })}

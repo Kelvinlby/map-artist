@@ -45,7 +45,7 @@ const tripCount = Math.max(1, Number(values.trips));
 const port = Number(values.port);
 const token = values.token!;
 const agentId = randomUUID();
-let settings: AgentSettings = { enabled: false };
+let settings: AgentSettings = { enabled: false, dropDespawnSeconds: 180 };
 const started = Date.now();
 
 function status(): AgentStatus {
@@ -209,7 +209,9 @@ const server = createServer(async (req, res) => {
       try {
         const parsed = JSON.parse(body) as AgentSettings;
         if (typeof parsed?.enabled !== 'boolean') throw new Error('enabled must be a boolean');
-        settings = parsed;
+        const d = parsed.dropDespawnSeconds ?? 180;
+        if (!Number.isInteger(d) || d < 10 || d > 3600) throw new Error('dropDespawnSeconds must be 10..3600');
+        settings = { enabled: parsed.enabled, dropDespawnSeconds: d };
         return json(res, 200, settings);
       } catch (e) {
         return json(res, 400, { error: String(e) });

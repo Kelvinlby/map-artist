@@ -43,6 +43,8 @@ final class Run {
 	/** A service need being handled as an interrupt, and the state to go back to afterwards. */
 	Activity service;
 	State serviceReentry;
+	/** COLLECT was entered mid-EDIT because drops were getting old: go back to EDIT after it, not to AUDIT. */
+	boolean collectThenEdit;
 
 	/** Sub-step of the current state, reset on every state change; ticks spent in it. */
 	int stage;

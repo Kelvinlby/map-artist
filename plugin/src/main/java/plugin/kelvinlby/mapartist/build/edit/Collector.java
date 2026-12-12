@@ -2,6 +2,7 @@ package plugin.kelvinlby.mapartist.build.edit;
 
 import plugin.kelvinlby.mapartist.build.Activity;
 import plugin.kelvinlby.mapartist.build.BuildContext;
+import plugin.kelvinlby.mapartist.build.io.Drops;
 import plugin.kelvinlby.mapartist.build.io.WorldView;
 import plugin.kelvinlby.mapartist.navigate.Walker;
 import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
@@ -70,6 +71,7 @@ public final class Collector implements Activity {
 			BlockPos spot = spot(next);
 			if (spot == null) {
 				tries.put(next.entityId(), SPOTS); // no cell in reach of it: give up on it
+				Drops.abandon(next.entityId());
 				return Status.RUNNING;
 			}
 			target = next;
@@ -85,9 +87,13 @@ public final class Collector implements Activity {
 		return Status.RUNNING;
 	}
 
-	/** The nearest drop still worth a try (maps first), or null. */
+	/**
+	 * The drop to take next, or null: maps first, then drops past a third of the server's despawn time (oldest first),
+	 * then the nearest.
+	 */
 	private WorldView.Drop next() {
-		WorldView.Drop best = null;
+		WorldView.Drop best = null, urgent = null;
+		long due = Drops.lifetimeMillis() / 3;
 		for (WorldView.Drop d : WorldView.drops(min, max)) {
 			if (tries.getOrDefault(d.entityId(), 0) >= SPOTS) continue;
 			String item = Hands.id(d.item());
@@ -95,9 +101,11 @@ public final class Collector implements Activity {
 			if (!map && wanted != null && !wanted.contains(item)) continue;
 			if (item != null && !Hands.fits(item)) continue;
 			if (map) return d;
-			if (best == null) best = d; // nearest first: keep looking only for a map
+			long age = Drops.ageMillis(d.entityId());
+			if (age >= due && (urgent == null || age > Drops.ageMillis(urgent.entityId()))) urgent = d;
+			if (best == null) best = d; // nearest first
 		}
-		return best;
+		return urgent != null ? urgent : best;
 	}
 
 	/**
@@ -148,6 +156,7 @@ public final class Collector implements Activity {
 		if (give) {
 			if (walk != null && !walk.isDone()) ctx.walker.cancel();
 			walk = null;
+			if (tries.getOrDefault(target.entityId(), 0) >= SPOTS) Drops.abandon(target.entityId());
 			target = null; // tries counts this cell; the next pick tries another one
 		}
 	}

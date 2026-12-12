@@ -80,6 +80,8 @@ public final class ConfigStore {
     public synchronized void replaceSettings(String json) throws IOException {
         MapArtistConfig.Settings parsed = GSON.fromJson(json, MapArtistConfig.Settings.class);
         if (parsed == null) throw new JsonParseException("Settings are empty");
+        if (parsed.dropDespawnSeconds < 10 || parsed.dropDespawnSeconds > 3600)
+            throw new JsonParseException("dropDespawnSeconds must be 10..3600");
         config.settings = parsed;
         save();
     }

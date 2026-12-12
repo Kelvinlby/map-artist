@@ -12,6 +12,7 @@ import plugin.kelvinlby.mapartist.build.edit.Audit;
 import plugin.kelvinlby.mapartist.build.edit.Collector;
 import plugin.kelvinlby.mapartist.build.edit.ColumnEditor;
 import plugin.kelvinlby.mapartist.build.io.Containers;
+import plugin.kelvinlby.mapartist.build.io.Drops;
 import plugin.kelvinlby.mapartist.build.io.Inventory;
 import plugin.kelvinlby.mapartist.build.plan.BuildPlanner;
 import plugin.kelvinlby.mapartist.build.plan.ColumnEdit;
@@ -340,6 +341,13 @@ final class BuildPhase {
 	private static void edit(Run r) {
 		if (r.pending == null) r.pending = r.load.edits();
 		ServiceLayer services = r.services();
+		if (r.atSafePoint() && dropsDue(r)) {
+			// a drop has lain half the server's despawn time: collect now, then carry on with the load
+			r.abortActivity(); // keeps the editor's remaining columns in r.pending
+			r.collectThenEdit = true;
+			r.go(State.COLLECT);
+			return;
+		}
 		if (r.atSafePoint()) {
 			var need = services.due(ServiceLayer.At.EDIT_GAP);
 			if (need != null) {
@@ -387,12 +395,19 @@ final class BuildPhase {
 	 * COLLECT after every load: every drop (nothing is left to despawn, whatever the plan still needs) in the whole
 	 * trip's area plus a margin for drops that bounce, from the floor to above the top layer.
 	 */
-	private static void collect(Run r) {
+	/** Whether a drop in the trip's area has lain at least half the server's despawn time. */
+	private static boolean dropsDue(Run r) {
+		BlockPos[] box = tripBox(r);
+		return box != null && Drops.oldestMillis(box[0], box[1]) >= Drops.lifetimeMillis() / 2;
+	}
+
+	/** The whole trip's area plus 4 blocks for drops that bounce, from the floor to above the top layer; null when empty. */
+	private static BlockPos[] tripBox(Run r) {
 		Cell cell = r.record.task.cell();
 		int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
 		List<ColumnEdit> all = new ArrayList<>();
 		if (r.loads != null) for (Load l : r.loads) all.addAll(l.edits());
-		else all.addAll(r.load.edits());
+		else if (r.load != null) all.addAll(r.load.edits());
 		for (ColumnEdit e : all) {
 			int x = cell.blockX(MapGeometry.px(e.key())), z = cell.blockZ(MapGeometry.py(e.key()));
 			minX = Math.min(minX, x);
@@ -400,12 +415,19 @@ final class BuildPhase {
 			minZ = Math.min(minZ, z);
 			maxZ = Math.max(maxZ, z);
 		}
-		if (minX > maxX) {
-			r.go(State.AUDIT);
+		if (minX > maxX) return null;
+		final int M = 4;
+		return new BlockPos[] {new BlockPos(minX - M, cell.surfaceY(-1) - 1, minZ - M), new BlockPos(maxX + M, cell.surfaceY(3) + 3, maxZ + M)};
+	}
+
+	private static void collect(Run r) {
+		BlockPos[] box = tripBox(r);
+		if (box == null) {
+			r.go(r.collectThenEdit ? State.EDIT : State.AUDIT);
+			r.collectThenEdit = false;
 			return;
 		}
-		final int M = 4;
-		BlockPos min = new BlockPos(minX - M, cell.surfaceY(-1) - 1, minZ - M), max = new BlockPos(maxX + M, cell.surfaceY(3) + 3, maxZ + M);
+		BlockPos min = box[0], max = box[1];
 		Status s = r.drive("collect", () -> new Collector(r.ctx(), min, max, null));
 		if (s == Status.FAILED) r.warn("collect: " + r.finished.failure(), null);
 		if (s != Status.RUNNING) {
@@ -419,7 +441,12 @@ final class BuildPhase {
 				r.warn("collect: drops left behind", Map.of("drops", c.left()));
 			}
 			r.auditRounds = 0;
-			r.go(State.AUDIT);
+			if (r.collectThenEdit) {
+				r.collectThenEdit = false;
+				r.go(State.EDIT);
+			} else {
+				r.go(State.AUDIT);
+			}
 		}
 	}
 

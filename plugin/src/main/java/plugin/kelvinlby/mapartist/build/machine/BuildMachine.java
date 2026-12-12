@@ -322,6 +322,7 @@ public final class BuildMachine implements TaskRunner {
 
 	private void tickRunning(Run r) {
 		if (r.onlineTicks < 5) return; // just joined: let the inventory and position settle
+		plugin.kelvinlby.mapartist.build.io.Drops.scan();
 		State st = r.record.state;
 		if (servicesActive(st)) {
 			ServiceLayer services = r.services();

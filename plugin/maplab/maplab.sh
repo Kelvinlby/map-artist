@@ -34,7 +34,7 @@ case "${1:-}" in
     "$WALKLAB/lab.sh" mc "clear WalkBot" "effect clear WalkBot" "$(tail -1 "$OUT/platform.mcfunction")"   # lab.py ends with the tp to the spawn
     echo "platform built ($(wc -l < "$OUT/platform.mcfunction") commands)" ;;
   task)
-    api PUT settings -d '{"enabled": true}' >/dev/null
+    api PUT settings -d "$(api GET settings | python3 -c 'import json,sys; s=json.load(sys.stdin); s["enabled"]=True; print(json.dumps(s))')" >/dev/null
     python3 -I "$LAB/lab.py" task "${2:-patch}" > "$OUT/task.json"
     api PUT task --data-binary "@$OUT/task.json"; echo ;;
   status) api GET status | python3 -m json.tool ;;
