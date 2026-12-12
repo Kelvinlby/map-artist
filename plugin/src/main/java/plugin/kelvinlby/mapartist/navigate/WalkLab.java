@@ -30,6 +30,8 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  *   <li>{@code GET /walk?x=&y=&z=[&mode=&mine=&place=&interact=&noFall=&timeout=]}: walks there, answers when done</li>
  *   <li>{@code GET /state}: the bot's position, ground, pose, held slot and the walker's status</li>
  *   <li>{@code GET /cancel}: stops a walk, or lets go of the block held after one</li>
+ *   <li>{@code GET /bounce?x=&z=[&timeout=]}: a walk to the column that starts with an elytra bounce (as the build's, but
+ *       outside a task: needs a worn elytra and a flat runway); answers with the walk's result and the bounce's speeds</li>
  * </ul>
  * Not part of the agent protocol; never started in normal use.
  */
@@ -52,6 +54,7 @@ public final class WalkLab {
 			HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", Integer.parseInt(port.trim())), 0);
 			server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 			server.createContext("/walk", ex -> walk(ex, walker));
+			server.createContext("/bounce", ex -> bounce(ex, walker));
 			server.createContext("/state", ex -> send(ex, state(walker)));
 			server.createContext("/trace", ex -> send(ex, String.join("\n", walker.trace())));
 			server.createContext("/cancel", ex -> {
@@ -89,6 +92,76 @@ public final class WalkLab {
 			}
 			send(ex, String.format(Locale.ROOT, "%s %s in %.1fs | %s", r.outcome(), r.message(), (System.currentTimeMillis() - start) / 1000.0, state(walker)));
 		} catch (Exception e) {
+			send(ex, "error: " + e);
+		}
+	}
+
+	/** The bounce of the last /bounce walk, measured from the bot's position every tick. */
+	private static final class Measured implements Walker.Leg {
+		private final plugin.kelvinlby.mapartist.navigate.bounce.BounceLeg leg;
+		private double lastX = Double.NaN, lastZ, distance, max;
+		private int ticks, glideTicks;
+		private boolean parked;
+		private final java.util.ArrayDeque<Double> window = new java.util.ArrayDeque<>();
+		private double windowSum, bestWindow;
+		volatile String report = "no bounce";
+
+		Measured(double gx, double gz, int floorY) {
+			leg = new plugin.kelvinlby.mapartist.navigate.bounce.BounceLeg(this, Walker.INPUT_PRIORITY + 1, gx, gz, floorY);
+		}
+
+		@Override
+		public boolean tick() {
+			double x = BOT.getX(), z = BOT.getZ();
+			if (!Double.isNaN(lastX) && !parked) {
+				double d = Math.hypot(x - lastX, z - lastZ);
+				ticks++;
+				distance += d;
+				max = Math.max(max, d);
+				if (BOT.isFallFlying()) glideTicks++;
+				window.addLast(d);
+				windowSum += d;
+				if (window.size() > 40) windowSum -= window.removeFirst();
+				if (window.size() == 40) bestWindow = Math.max(bestWindow, windowSum / 40);
+			}
+			lastX = x;
+			lastZ = z;
+			boolean over = leg.tick();
+			if (leg.status().startsWith("parking")) parked = true;
+			report = String.format(Locale.ROOT,
+				"bounce %d ticks %.1f m, avg %.1f b/s (%.0f km/h), best 2 s %.1f b/s (%.0f km/h), max tick %.2f b/t, gliding %d%% | %s",
+				ticks, distance, ticks == 0 ? 0 : distance / ticks * 20, ticks == 0 ? 0 : distance / ticks * 72, bestWindow * 20, bestWindow * 72,
+				max, ticks == 0 ? 0 : glideTicks * 100 / ticks, leg.status());
+			return over;
+		}
+
+		@Override public void abort() {}
+
+		@Override public String status() { return leg.status(); }
+	}
+
+	private static void bounce(HttpExchange ex, Walker walker) throws IOException {
+		Map<String, String> q = query(ex);
+		try {
+			int x = Integer.parseInt(q.get("x")), z = Integer.parseInt(q.get("z"));
+			long timeout = q.containsKey("timeout") ? Long.parseLong(q.get("timeout")) : 120;
+			int floorY = (int) Math.floor(BOT.getY() + 1.0E-5);
+			Measured[] m = new Measured[1];
+			walker.flight((goal, options) -> m[0] = new Measured(goal.x() + 0.5, goal.z() + 0.5, floorY));
+			long start = System.currentTimeMillis();
+			var future = walker.walkTo(x, null, z, Walker.Options.WALK_ONLY);
+			walker.flight(null);
+			Walker.Result r;
+			try {
+				r = future.get(timeout, TimeUnit.SECONDS);
+			} catch (java.util.concurrent.TimeoutException te) {
+				walker.cancel();
+				r = new Walker.Result(Walker.Outcome.FAILED, "lab timeout, last status: " + walker.status());
+			}
+			send(ex, String.format(Locale.ROOT, "%s in %.1fs | %s | %s", r.outcome(), (System.currentTimeMillis() - start) / 1000.0,
+				m[0] == null ? "no bounce" : m[0].report, state(walker)));
+		} catch (Exception e) {
+			walker.flight(null);
 			send(ex, "error: " + e);
 		}
 	}
