@@ -26,7 +26,8 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * <p>The pickup box is the player's hitbox grown by 1 / 0.5 / 1, so a drop is taken from a standing cell within one
  * block of it whose feet are at most 2.3 below and 0.5 above the drop: on a built band a drop often rests on a column
  * too tall to climb, and is reached from a neighbouring column instead. Each drop gets up to {@link #SPOTS} standing
- * cells, nearest first; one still lying there after all of them is logged as left behind. Ends when no drop is left
+ * cells, nearest first (never the top of a lone column it cannot climb), then one digging walk to its own block; one
+ * still lying there is reported by {@link #blockedColumns()}, whose columns BuildPhase clears to bring it into reach. Ends when no drop is left
  * that it can still try, the inventory has no room, or after {@link #TOTAL_TICKS}.
  */
 public final class Collector implements Activity {
@@ -102,12 +103,12 @@ public final class Collector implements Activity {
 		return Status.RUNNING;
 	}
 
+	/**
+	 * The digging walk: it may mine its way in (the blocks it mines drop and are collected too; AUDIT rebuilds the
+	 * columns), but never scaffolds: a scaffold block left in the world would be a block lost to the depot.
+	 */
 	private Walker.Options digWalk() {
-		Set<com.zenith.mc.block.Block> scaffold = new java.util.LinkedHashSet<>();
-		scaffold.add(com.zenith.mc.block.BlockRegistry.DIRT);
-		com.zenith.mc.block.Block filler = Hands.block(ctx.task.filler);
-		if (filler != null) scaffold.add(filler);
-		return new Walker.Options(Mode.BALANCED, true, true, false, false, Set.copyOf(scaffold), Set.of(), false, 20_000, true);
+		return new Walker.Options(Mode.BALANCED, true, false, false, false, Set.of(), Set.of(), false, 20_000, true);
 	}
 
 	/**
@@ -148,6 +149,7 @@ public final class Collector implements Activity {
 				int feet = Hands.feetY(x, z, top, bottom, Integer.MIN_VALUE);
 				if (feet == Integer.MIN_VALUE) continue;
 				if (feet < d.y() - BELOW || feet > d.y() + ABOVE) continue;
+				if (!climbable(x, feet, z)) continue;
 				// horizontally the grown box reaches 1.3 from the body's middle
 				double hx = Math.max(Math.abs(d.x() - (x + 0.5)), Math.abs(d.z() - (z + 0.5)));
 				if (hx > 1.25) continue;
@@ -161,6 +163,22 @@ public final class Collector implements Activity {
 			}
 		}
 		return best;
+	}
+
+	/**
+	 * Whether a standing cell can be walked onto: at most one block above the floor's feet, or next to a column one
+	 * block lower or level with it to step up from. The top of a lone column two or more blocks high is not (the
+	 * walker would spend its whole path search on it and give up).
+	 */
+	private boolean climbable(int x, int feet, int z) {
+		int floor = ctx.cell.standing(0).getY();
+		if (feet <= floor + 1) return true;
+		int[][] sides = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+		for (int[] o : sides) {
+			int f = Hands.feetY(x + o[0], z + o[1], feet, feet - 1, Integer.MIN_VALUE);
+			if (f != Integer.MIN_VALUE) return true;
+		}
+		return false;
 	}
 
 	/** Watches the walk to the current target; clears {@link #target} when it is taken or this cell is given up. */
@@ -211,19 +229,38 @@ public final class Collector implements Activity {
 	}
 
 	/**
-	 * Map columns (keys) holding a drop left behind under a block of the same column: with airplace a block can float
-	 * over a drop lying in a one-high gap, out of every standing cell's reach. The column has to be cleared to get it.
+	 * Map columns (keys) to clear so the drops left behind come within reach: no drop is given up (every block goes
+	 * back to the depot). For each drop left in the sampled area:
+	 * <ul>
+	 * <li>under a block of its own column (with airplace a block can float over a drop in a one-high gap): that column;
+	 * <li>resting on built blocks (on top of a column too tall to reach from any cell around it): that column, so the
+	 * drop falls to the floor once it is mined down;
+	 * <li>on the floor but walled in by tall columns: the columns around it standing two or more blocks high.
+	 * </ul>
+	 * BuildPhase clears them down to the floor, collects again, and AUDIT builds them back.
 	 */
-	public java.util.Set<Integer> trappedColumns() {
+	public java.util.Set<Integer> blockedColumns() {
 		java.util.Set<Integer> out = new java.util.HashSet<>();
 		var cell = ctx.cell;
+		int floorFeet = cell.standing(0).getY();
 		for (WorldView.Drop d : WorldView.drops(min, max)) {
-			if (wanted != null && !wanted.contains(Hands.id(d.item()))) continue;
+			String item = Hands.id(d.item());
+			if (wanted != null && !wanted.contains(item)) continue;
+			if (item != null && !Hands.fits(item)) continue;          // no room: the depot first, not a cleared column
 			int x = (int) Math.floor(d.x()), y = (int) Math.floor(d.y()), z = (int) Math.floor(d.z());
-			if (!cell.sampled(x, z)) continue;
 			boolean covered = false;
 			for (int up = 1; up <= 4 && !covered; up++) covered = Hands.solid(x, y + up, z);
-			if (covered) out.add(plugin.kelvinlby.mapartist.build.plan.MapGeometry.key(cell.pixelX(x), cell.pixelY(z)));
+			if (covered || y > floorFeet) {
+				if (cell.sampled(x, z)) out.add(plugin.kelvinlby.mapartist.build.plan.MapGeometry.key(cell.pixelX(x), cell.pixelY(z)));
+				continue;
+			}
+			for (int ox = -1; ox <= 1; ox++)
+				for (int oz = -1; oz <= 1; oz++) {
+					if (ox == 0 && oz == 0 || !cell.sampled(x + ox, z + oz)) continue;
+					int f = Hands.feetY(x + ox, z + oz, y + 5, y - 2, Integer.MIN_VALUE);
+					if (f >= floorFeet + 2)
+						out.add(plugin.kelvinlby.mapartist.build.plan.MapGeometry.key(cell.pixelX(x + ox), cell.pixelY(z + oz)));
+				}
 		}
 		return out;
 	}

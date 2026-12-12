@@ -46,6 +46,8 @@ final class BuildPhase {
 	private static final int MAX_AUDIT_ROUNDS = 6;
 	/** Depot needs handled at one SERVICE_STOP before the load goes on anyway (a need that never clears). */
 	private static final int MAX_DEPOT_NEEDS = 10;
+	/** Rounds of clearing columns for drops out of reach per load (each round brings the drops at least a block lower). */
+	private static final int MAX_UNCOVER_ROUNDS = 4;
 
 	private BuildPhase() {}
 
@@ -495,14 +497,26 @@ final class BuildPhase {
 		Status s = r.drive("collect", () -> new Collector(r.ctx(), min, max, null));
 		if (s == Status.FAILED) r.warn("collect: " + r.finished.failure(), null);
 		if (s != Status.RUNNING) {
-			if (r.finished instanceof Collector c && r.record.task.cell().airplace() && r.uncoverRounds < 2) {
-				java.util.Set<Integer> trapped = c.trappedColumns();
-				if (!trapped.isEmpty()) {
-					// a drop under a floating block: clear those columns, collect, and let AUDIT build them again
+			if (r.finished instanceof Collector c && c.left() > 0 && Inventory.freeBlockSlots() == 0) {
+				// no room for them: deposit at the depot, then this load's EDIT (all done, so quick) and COLLECT again
+				r.warn("collect: inventory full, depositing before the rest", Map.of("drops", c.left()));
+				r.go(State.SERVICE_STOP);
+				return;
+			}
+			if (r.finished instanceof Collector c && c.left() > 0 && r.uncoverRounds < MAX_UNCOVER_ROUNDS) {
+				java.util.Set<Integer> blocked = c.blockedColumns();
+				if (!blocked.isEmpty()) {
+					// drops out of every cell's reach (on a tall column, under a floating block, walled in): clear those
+					// columns to the floor so the drops come within reach, collect again, and let AUDIT build them back
 					r.uncoverRounds++;
 					List<ColumnEdit> clear = new ArrayList<>();
-					for (int k : trapped) clear.add(new ColumnEdit(k, new ColumnReq(BuildPlanner.EMPTY, ColumnReq.ANY), false));
-					r.warn("collect: drops under floating blocks, clearing their columns", Map.of("columns", trapped.size()));
+					int floor = r.record.task.cell().floorLevel();
+					for (int k : blocked) clear.add(new ColumnEdit(k, new ColumnReq(floor, ColumnReq.ANY), false));
+					r.warn("collect: drops out of reach, clearing their columns", Map.of("columns", blocked.size(), "drops", c.left()));
+					if (r.collectThenEdit && r.pending != null) {
+						// mid-load: the rest of the load after the clearing
+						for (ColumnEdit e : r.pending) if (!blocked.contains(e.key())) clear.add(e);
+					}
 					r.pending = clear;
 					r.collectThenEdit = false;
 					r.go(State.EDIT);
@@ -510,12 +524,6 @@ final class BuildPhase {
 				}
 			}
 			if (r.finished instanceof Collector c && c.left() > 0) {
-				if (Inventory.freeBlockSlots() == 0) {
-					// no room for them: deposit at the depot, then this load's EDIT (all done, so quick) and COLLECT again
-					r.warn("collect: inventory full, depositing before the rest", Map.of("drops", c.left()));
-					r.go(State.SERVICE_STOP);
-					return;
-				}
 				r.warn("collect: drops left behind", Map.of("drops", c.left()));
 			}
 			r.auditRounds = 0;
