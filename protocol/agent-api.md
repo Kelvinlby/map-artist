@@ -109,9 +109,9 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
 |---|---|---|
 | `taskId` | string, required | the website's id for the task; echoed as `status.task.id` and in every `task` event |
 | `blueprint` | string, required | base64 of exactly 16384 bytes, one per map pixel, indexed `x + 128·y`; each byte is `colorId·4 + shade` (shade 0 LOW, 1 NORMAL, 2 HIGH) |
-| `palette` | object, required | map color id (decimal string key) → block item id that gives that color, for every color the blueprint uses |
+| `palette` | object, required | map color id (decimal string key) → block item id that gives that color, or `"color:<id>"` for **any** block of that map color, for every color the blueprint uses. With a token the agent counts, withdraws, deposits and places blocks by color only: a chest may hold any mix of blocks of that color |
 | `platform` | `{a, b, groundY}` integers, required | the map cell: the map covers X `[128a−64, 128a+63]`, Z `[128b−64, 128b+63]`; `groundY` is the Y of the floor block: the ground, or a platform of any block (glass, sea lantern...). The build uses `groundY−1 .. groundY+2`, digging into the floor; with `settings.airplace`, the four blocks above it, the floor untouched |
-| `restockChests` | object, required | item id → `{x, y, z}` of the one chest holding it: every palette item, the filler item, `minecraft:map` and `minecraft:glass_pane` |
+| `restockChests` | object, required | item id (or `"color:<id>"` token) → `{x, y, z}` of the one chest holding it: every palette value, the filler item, `minecraft:map` and `minecraft:glass_pane`. The filler and dirt are always counted as themselves, never as a color. With tokens, `status.inventory.items` and `supply` events name the token (`"color:32": 64`) |
 | `filler` | string, default `minecraft:cobblestone` | item used for supports and references; must have a restock chest |
 | `dumpChest` | `{x, y, z}` | the bot's original items go here; tools and totems come from here |
 | `foodChest` | `{x, y, z}` | food supply |

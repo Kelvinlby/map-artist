@@ -179,7 +179,7 @@ public final class Containers {
 			ItemStack st = Inventory.stack(s);
 			if (st == null) {
 				if (empty < 0) empty = s;
-			} else if (item != null && item.equals(Items.id(st)) && st.getAmount() < Items.maxStack(st)) {
+			} else if (item != null && item.equals(Items.key(st)) && st.getAmount() < Items.maxStack(st)) {
 				return s;
 			}
 		}
@@ -207,7 +207,7 @@ public final class Containers {
 				int src = -1, best = 0;
 				for (int i = 0; i < top(); i++) {
 					ItemStack s = topStack(i);
-					if (s != null && item.equals(Items.id(s)) && s.getAmount() > best) {
+					if (s != null && item.equals(Items.key(s)) && s.getAmount() > best) {
 						best = s.getAmount();
 						src = i;
 					}
@@ -255,7 +255,7 @@ public final class Containers {
 					want = new LinkedHashMap<>();
 					for (int s = Inventory.MAIN_START; s < Inventory.OFFHAND; s++) {
 						String id = Inventory.item(s);
-						if (id != null && !Inventory.protectedItem(id) && all.test(id)) want.put(id, Integer.MAX_VALUE);
+						if (id != null && !Inventory.protectedItem(id) && all.test(id)) want.put(Items.key(id), Integer.MAX_VALUE);
 					}
 				}
 			}
@@ -265,7 +265,7 @@ public final class Containers {
 				int carried = 0;
 				for (int sl = Inventory.MAIN_START; sl < Inventory.OFFHAND; sl++) {
 					ItemStack st = Inventory.stack(sl);
-					if (st != null && item.equals(Items.id(st))) carried += st.getAmount();
+					if (st != null && item.equals(Items.key(st))) carried += st.getAmount();
 				}
 				int remaining = e.getValue() == Integer.MAX_VALUE ? carried
 					: e.getValue() - (start.getOrDefault(item, 0) - now.getOrDefault(item, 0));
@@ -275,7 +275,7 @@ public final class Containers {
 				int src = -1, srcAmount = 0;
 				for (int sl = Inventory.MAIN_START; sl < Inventory.OFFHAND; sl++) {
 					ItemStack st = Inventory.stack(sl);
-					if (st != null && item.equals(Items.id(st)) && st.getAmount() <= remaining && st.getAmount() > srcAmount) {
+					if (st != null && item.equals(Items.key(st)) && st.getAmount() <= remaining && st.getAmount() > srcAmount) {
 						src = sl;
 						srcAmount = st.getAmount();
 					}
@@ -297,7 +297,7 @@ public final class Containers {
 				ItemStack s = topStack(i);
 				if (s == null) {
 					if (empty < 0) empty = i;
-				} else if (item.equals(Items.id(s)) && s.getAmount() < Items.maxStack(s)) {
+				} else if (item.equals(Items.key(s)) && s.getAmount() < Items.maxStack(s)) {
 					return i;
 				}
 			}

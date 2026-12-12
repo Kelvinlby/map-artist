@@ -507,7 +507,7 @@ public final class BuildPlanner {
 		cur = Math.max(cur, 0);
 		List<String> st = editable(s, cur);
 		List<Integer> stColor = new ArrayList<>();
-		for (int i = 0; i < st.size(); i++) stColor.add(i == st.size() - 1 ? s.color() : colorOfItem.getOrDefault(st.get(i), UNKNOWN_COLOR));
+		for (int i = 0; i < st.size(); i++) stColor.add(i == st.size() - 1 ? s.color() : colorOfItem.getOrDefault(keys.apply(st.get(i)), UNKNOWN_COLOR));
 		int want = req.level();
 		int col = req.color();
 		int keep;
@@ -536,7 +536,7 @@ public final class BuildPlanner {
 			if (item != null) mined.add(drop(item));
 		}
 		String at = s.level() >= want ? airplaceItemAt(s, want) : null;
-		boolean keep = at != null && (col == ColumnReq.ANY || colorOfItem.getOrDefault(at, UNKNOWN_COLOR) == col
+		boolean keep = at != null && (col == ColumnReq.ANY || colorOfItem.getOrDefault(keys.apply(at), UNKNOWN_COLOR) == col
 			|| want == s.level() && s.color() == col);
 		if (at != null && !keep) mined.add(drop(at));
 		if (keep) return new Ops(mined, List.of());
@@ -580,8 +580,20 @@ public final class BuildPlanner {
 		return item != null ? item : filler;
 	}
 
-	/** What mining a block gives back. */
-	private static String drop(String item) {
+	/** Maps a mined item to what it counts as (a {@code color:N} token for colors asked for by token); identity by default. */
+	private java.util.function.UnaryOperator<String> keys = java.util.function.UnaryOperator.identity();
+
+	/** Sets how items are counted ({@code io.Items::key} in game; the planner stays free of game state). */
+	public void keys(java.util.function.UnaryOperator<String> keys) {
+		this.keys = keys == null ? java.util.function.UnaryOperator.identity() : keys;
+	}
+
+	/** What mining a block gives back, as counted. */
+	private String drop(String item) {
+		return keys.apply(rawDrop(item));
+	}
+
+	private static String rawDrop(String item) {
 		if (item == null || item.equals("minecraft:grass_block") || item.equals("minecraft:farmland")
 			|| item.equals("minecraft:dirt_path") || item.equals("minecraft:mycelium") || item.equals("minecraft:podzol")) return DIRT;
 		return item;

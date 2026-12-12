@@ -118,6 +118,9 @@ final class Run {
 	Run(BuildMachine machine, TaskRecord record) {
 		this.machine = machine;
 		this.record = record;
+		if (record.task != null && record.task.palette != null)
+			plugin.kelvinlby.mapartist.build.io.Items.colorKeyed(record.task.palette.values(),
+				java.util.List.of(record.task.filler == null ? "minecraft:cobblestone" : record.task.filler, BuildPlanner.DIRT));
 	}
 
 	// context and parts (created on first use: the parts may not be available yet)
@@ -137,6 +140,7 @@ final class Run {
 		if (c.planner == null) {
 			c.planner = new BuildPlanner(record.task.blueprintBytes(), record.task.palette, record.task.filler);
 			c.planner.airplace(record.task.settings.airplace);
+			c.planner.keys(plugin.kelvinlby.mapartist.build.io.Items::key);
 			pixelsVerified = -1;
 		}
 		return c.planner;

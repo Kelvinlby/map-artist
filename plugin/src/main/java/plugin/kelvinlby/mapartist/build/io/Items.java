@@ -29,6 +29,53 @@ public final class Items {
 	}
 
 	/** {@code minecraft:<name>}, or null for an empty stack or unknown id. */
+	/** Prefix of a color token: {@code color:32} in a palette or restock chest key means any block of map color 32. */
+	public static final String COLOR = "color:";
+	/** The map colors the current task asks for by token only (any block of the color will do). */
+	private static volatile java.util.Set<Integer> colorKeyed = java.util.Set.of();
+	/** Items always counted as themselves (the filler, dirt), whatever their color. */
+	private static volatile java.util.Set<String> exempt = java.util.Set.of();
+	private static final java.util.Map<String, Integer> COLOR_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/** Sets the colors the current task asks for by token (from its palette's {@code color:N} values). */
+	public static void colorKeyed(java.util.Collection<String> paletteValues, java.util.Collection<String> asThemselves) {
+		exempt = java.util.Set.copyOf(asThemselves);
+		java.util.Set<Integer> out = new java.util.HashSet<>();
+		for (String v : paletteValues) {
+			Integer c = tokenColor(v);
+			if (c != null) out.add(c);
+		}
+		colorKeyed = java.util.Set.copyOf(out);
+	}
+
+	/** The color of a {@code color:N} token, or null when the id is not a token. */
+	public static Integer tokenColor(String id) {
+		if (id == null || !id.startsWith(COLOR)) return null;
+		try {
+			return Integer.parseInt(id.substring(COLOR.length()));
+		} catch (NumberFormatException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * What an item counts as for the task: {@code color:N} for a block of a color the task asks for by token, else the
+	 * item id itself. Inventory and chest counts, withdrawals, deposits and the block to place all compare keys.
+	 */
+	public static String key(String itemId) {
+		if (itemId == null || colorKeyed.isEmpty() || itemId.startsWith(COLOR) || exempt.contains(itemId)) return itemId;
+		Integer c = COLOR_CACHE.computeIfAbsent(itemId, id -> {
+			Integer mc = WorldView.mapColor(id);
+			return mc == null ? -1 : mc;
+		});
+		return c > 0 && colorKeyed.contains(c) ? COLOR + c : itemId;
+	}
+
+	/** The key of a stack's item, null when empty. */
+	public static String key(ItemStack s) {
+		return key(id(s));
+	}
+
 	public static String id(ItemStack s) {
 		if (s == null || s.getAmount() <= 0) return null;
 		ItemData d = ItemRegistry.REGISTRY.get(s.getId());

@@ -75,14 +75,14 @@ final class Hands {
 	static boolean roomInStack(String itemId) {
 		for (int slot = Hotbar.MAIN_START; slot < Hotbar.HOTBAR_START + 9; slot++) {
 			ItemStack s = Hotbar.stack(slot);
-			if (itemId.equals(itemId(s)) && s.getAmount() < stackSize(s)) return true;
+			if (itemId.equals(plugin.kelvinlby.mapartist.build.io.Items.key(itemId(s))) && s.getAmount() < stackSize(s)) return true;
 		}
 		return false;
 	}
 
 	/** Whether a drop of this item would fit: a free block slot, or a carried stack of it with room. */
 	static boolean fits(String itemId) {
-		return itemId == null || roomInStack(itemId) || Inventory.freeBlockSlots() > 0;
+		return itemId == null || roomInStack(plugin.kelvinlby.mapartist.build.io.Items.key(itemId)) || Inventory.freeBlockSlots() > 0;
 	}
 
 	/**
@@ -122,22 +122,22 @@ final class Hands {
 	 */
 	static int holdItem(Object owner, String itemId, List<String> tools, int[] rotate) {
 		int sel = Hotbar.selected();
-		if (itemId.equals(itemId(Hotbar.held())) && usable(sel, tools)) return 1;
+		if (itemId.equals(plugin.kelvinlby.mapartist.build.io.Items.key(itemId(Hotbar.held()))) && usable(sel, tools)) return 1;
 		int[] slots = blockHotbar(tools);
 		for (int h : slots) {
-			if (usable(h, tools) && itemId.equals(itemId(Hotbar.stack(Hotbar.HOTBAR_START + h)))) {
+			if (usable(h, tools) && itemId.equals(plugin.kelvinlby.mapartist.build.io.Items.key(itemId(Hotbar.stack(Hotbar.HOTBAR_START + h))))) {
 				select(owner, h);
 				return 0;
 			}
 		}
 		int source = -1;
 		for (int slot = Hotbar.MAIN_START; slot <= Hotbar.MAIN_END && source < 0; slot++) {
-			if (itemId.equals(itemId(Hotbar.stack(slot)))) source = slot;
+			if (itemId.equals(plugin.kelvinlby.mapartist.build.io.Items.key(itemId(Hotbar.stack(slot))))) source = slot;
 		}
 		// A block that landed in a non-block hotbar slot (an empty tool or food slot)
 		for (int h = 0; h < 9 && source < 0; h++) {
 			if (h == MAP_HOTBAR) continue;
-			if (itemId.equals(itemId(Hotbar.stack(Hotbar.HOTBAR_START + h)))) source = Hotbar.HOTBAR_START + h;
+			if (itemId.equals(plugin.kelvinlby.mapartist.build.io.Items.key(itemId(Hotbar.stack(Hotbar.HOTBAR_START + h))))) source = Hotbar.HOTBAR_START + h;
 		}
 		if (source < 0) return -1;
 		int target = -1;

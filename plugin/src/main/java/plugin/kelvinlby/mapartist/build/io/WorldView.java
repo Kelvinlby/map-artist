@@ -135,6 +135,8 @@ public final class WorldView implements SurfaceView {
 
 	/** The map color id the item's block gives when placed on the UP face (default state, logs axis=y), or null for a non-block. 0 = NONE. */
 	public static Integer mapColor(String itemId) {
+		Integer token = Items.tokenColor(itemId);
+		if (token != null) return token;
 		Block b = Items.block(itemId);
 		if (b == null) return null;
 		int[] log = LOGS.get(b.name());

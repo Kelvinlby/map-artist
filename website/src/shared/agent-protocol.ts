@@ -126,10 +126,12 @@ export interface BuildTask {
   /** Base64 of 16384 bytes, colorId * 4 + shade (0 LOW, 1 NORMAL, 2 HIGH), indexed x + 128 * y. */
   blueprint: string;
   /** Map color id (as a JSON object key) -> block item id that gives it. */
+  /** Map color id -> block item id, or "color:<id>" for any block of that map color. */
   palette: Record<string, string>;
   /** Map cell (a, b) and the ground block's Y. */
   platform: { a: number; b: number; groundY: number };
   /** Item id -> the chest holding it. */
+  /** Item id or "color:<id>" token -> the one chest holding it. */
   restockChests: Record<string, BlockPos>;
   /** Filler item id; default minecraft:cobblestone. */
   filler?: string;

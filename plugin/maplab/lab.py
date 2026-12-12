@@ -39,6 +39,15 @@ ALL_COLORS = {c: "minecraft:" + b for c, b in {
     48: "brown_terracotta", 49: "green_terracotta", 50: "red_terracotta", 51: "black_terracotta", 52: "crimson_nylium",
     53: "crimson_planks", 54: "crimson_hyphae", 55: "warped_nylium", 56: "warped_planks", 57: "warped_hyphae",
     58: "warped_wart_block", 59: "cobbled_deepslate", 60: "raw_iron_block", 61: "verdant_froglight"}.items()}
+# a second block of the same map color, mixed into the color's chest for kinds that ask by color (TOKEN_KINDS)
+ALT = {c: "minecraft:" + b for c, b in {
+    2: "sandstone", 8: "white_wool", 10: "granite", 13: "oak_wood", 14: "diorite", 15: "orange_wool", 16: "magenta_wool",
+    17: "light_blue_wool", 18: "yellow_wool", 19: "lime_wool", 20: "pink_wool", 21: "gray_wool", 22: "light_gray_wool",
+    23: "cyan_wool", 24: "purple_wool", 25: "blue_wool", 26: "brown_wool", 27: "green_wool", 28: "red_wool",
+    29: "black_wool", 34: "spruce_wood", 35: "nether_bricks", 36: "calcite", 43: "tuff", 44: "mud_bricks",
+    59: "deepslate_tiles"}.items()}
+TOKEN_KINDS = {"landscape"}      # palette and restock chests by color ("color:N": any block of that color)
+
 # blocks that do not drop themselves to a plain tool (only the shovel has Silk Touch): stocked fully, since mining eats them
 NO_SELF_DROP = {"minecraft:" + b for b in ("mushroom_stem", "packed_ice", "oak_leaves", "crimson_nylium", "warped_nylium")}
 FILLER = "minecraft:cobblestone"
@@ -51,6 +60,8 @@ SPAWN = (CX - 2, Y1, CZ + 80)
 
 
 def palette(kind):
+    if kind in TOKEN_KINDS:
+        return {c: f"color:{c}" for c in ALL_COLORS}
     return ALL_COLORS if kind in ("colors", "landscape") else PALETTE
 
 
@@ -119,6 +130,12 @@ def platform(kind):
     c.append(f"setblock {PRODUCT[0]} {PRODUCT[1]} {PRODUCT[2]} chest[facing=east]{{Items:[]}} replace")
     c.append(f"setblock {TABLE[0]} {TABLE[1]} {TABLE[2]} cartography_table replace")
     for item, pos in restock(kind).items():
+        if item.startswith("color:"):
+            col = int(item[6:])
+            main, alt = ALL_COLORS[col], ALT.get(col)
+            items = stacks(main, 14) + [{**x, "Slot": x["Slot"] + 14} for x in stacks(alt, 13)] if alt else stacks(main, 27)
+            c.append(chest(pos, items, "west"))
+            continue
         n = 4 if item in (MAP, PANE) else 27 if kind != "colors" or item in NO_SELF_DROP else 6
         c.append(chest(pos, stacks(item, n), "west"))
     c += bath()

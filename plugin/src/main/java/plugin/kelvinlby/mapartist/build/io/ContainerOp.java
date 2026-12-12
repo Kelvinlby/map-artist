@@ -608,27 +608,27 @@ abstract class ContainerOp implements Containers.Transfer {
 		return a;
 	}
 
-	/** Player items (slots 9..45 and the cursor) by id. */
+	/** Player items (slots 9..45 and the cursor) by key ({@link Items#key}). */
 	static Map<String, Integer> playerItems() {
 		Map<String, Integer> out = new HashMap<>();
 		for (int s = Inventory.MAIN_START; s <= Inventory.OFFHAND; s++) {
 			ItemStack st = Inventory.stack(s);
-			String id = Items.id(st);
+			String id = Items.key(st);
 			if (id != null) out.merge(id, st.getAmount(), Integer::sum);
 		}
 		ItemStack m = CACHE.getPlayerCache().getInventoryCache().getMouseStack();
-		String id = Items.id(m);
+		String id = Items.key(m);
 		if (id != null) out.merge(id, m.getAmount(), Integer::sum);
 		return out;
 	}
 
-	/** The open container's own items by id. */
+	/** The open container's own items by key ({@link Items#key}). */
 	Map<String, Integer> containerItems() {
 		Map<String, Integer> out = new LinkedHashMap<>();
 		int top = top();
 		for (int i = 0; i < top; i++) {
 			ItemStack s = topStack(i);
-			String id = Items.id(s);
+			String id = Items.key(s);
 			if (id != null) out.merge(id, s.getAmount(), Integer::sum);
 		}
 		return out;

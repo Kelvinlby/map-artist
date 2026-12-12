@@ -140,17 +140,17 @@ public final class Inventory {
 			ItemStack s = stack(i);
 			String id = Items.id(s);
 			if (id == null || protectedItem(id) || Items.block(id) == null) continue;
-			out.merge(id, s.getAmount(), Integer::sum);
+			out.merge(Items.key(id), s.getAmount(), Integer::sum);
 		}
 		return out;
 	}
 
-	/** Items of an id carried in slots 9..45. */
-	public static int count(String itemId) {
+	/** Items carried in slots 9..45 with this key (an item id, or a {@code color:N} token: any block of the color). */
+	public static int count(String key) {
 		int n = 0;
 		for (int i = MAIN_START; i <= OFFHAND; i++) {
 			ItemStack s = stack(i);
-			if (s != null && itemId.equals(Items.id(s))) n += s.getAmount();
+			if (s != null && key.equals(Items.key(s))) n += s.getAmount();
 		}
 		return n;
 	}
