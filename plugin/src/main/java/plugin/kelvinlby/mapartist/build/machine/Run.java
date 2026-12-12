@@ -134,6 +134,7 @@ final class Run {
 		BuildContext c = ctx();
 		if (c.planner == null) {
 			c.planner = new BuildPlanner(record.task.blueprintBytes(), record.task.palette, record.task.filler);
+			c.planner.airplace(record.task.settings.airplace);
 			pixelsVerified = -1;
 		}
 		return c.planner;

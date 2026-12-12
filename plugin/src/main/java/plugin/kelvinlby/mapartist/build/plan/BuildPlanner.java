@@ -313,12 +313,37 @@ public final class BuildPlanner {
 	}
 
 	private Surface unknown() {
-		return new Surface(GROUND, groundColor, List.of());
+		return airplace ? new Surface(EMPTY, 0, List.of()) : new Surface(GROUND, groundColor, List.of());
+	}
+
+	/** Planner level of an empty column with airplace (nothing on the floor). */
+	public static final int EMPTY = -1;
+	private boolean airplace;
+
+	/**
+	 * Airplace (Cell#airplace): columns start empty on an untouched floor, every block is airplaced (no supports, nothing
+	 * dug), and dead columns are mined right down to the floor.
+	 */
+	public void airplace(boolean on) {
+		this.airplace = on;
+		peak = null;
+	}
+
+	/** The level a dead column is mined down to. */
+	public int floorLevel() {
+		return airplace ? EMPTY : GROUND;
 	}
 
 	/** Edits to bring a column to level v with top col (statemachine_sim {@code cost}). */
-	private static int cost(Surface s, int v, int col) {
+	private int cost(Surface s, int v, int col) {
 		int h0 = s.level();
+		if (airplace) {
+			// one airplaced block at v, after mining whatever is above it (and a wrong block at v)
+			if (v == h0 && (col == ColumnReq.ANY || s.color() == col)) return 0;
+			if (h0 < v) return 1;
+			if (h0 == v) return 2;
+			return h0 - v + (col == ColumnReq.ANY ? 0 : 2);
+		}
 		if (v == h0 && (col == ColumnReq.ANY || s.color() == col)) return 0;
 		if (col == ColumnReq.ANY) return Math.abs(v - h0);
 		if (h0 >= v) return h0 - v + 2;
@@ -378,7 +403,7 @@ public final class BuildPlanner {
 		List<Integer> out = new ArrayList<>();
 		for (int k : dyingColumns(trip)) {
 			Surface s = world.at(px(k), py(k));
-			if (s != null && s.level() > GROUND) out.add(k);
+			if (s != null && s.level() > floorLevel()) out.add(k);
 		}
 		return out;
 	}
@@ -407,7 +432,7 @@ public final class BuildPlanner {
 			for (int c = 0; c < 64; c++) {
 				sum[c] += colorCount[t][c];
 				// NORMAL pixels of the ground's color stay untouched ground (level 1 under a level-1 neighbor): no block
-				if (c == groundColor) sum[c] -= normalCount[t][c];
+				if (!airplace && c == groundColor) sum[c] -= normalCount[t][c];
 			}
 		Map<String, Integer> out = new TreeMap<>();
 		for (int c = 0; c < 64; c++) if (sum[c] > 0) out.merge(palette.get(c), sum[c], Integer::sum);
@@ -423,8 +448,8 @@ public final class BuildPlanner {
 		if (peak != null) return peak;
 		final int FILL = -3;
 		int[] level = new int[MapGeometry.KEYS], color = new int[MapGeometry.KEYS];
-		Arrays.fill(level, GROUND);
-		Arrays.fill(color, 1);                            // GRASS
+		Arrays.fill(level, floorLevel());
+		Arrays.fill(color, airplace ? -1 : 1);               // empty, or the untouched grass
 		SurfaceView view = (x, y) -> {
 			int k = key(x, y);
 			return new Surface(level[k], color[k], List.of());
@@ -433,8 +458,8 @@ public final class BuildPlanner {
 		int maxFill = 0;
 		for (Trip t : trips) {
 			for (int k : dyingColumns(t, view)) {
-				level[k] = GROUND;
-				color[k] = FILL;
+				level[k] = floorLevel();
+				color[k] = airplace ? -1 : FILL;
 			}
 			for (Map.Entry<Integer, ColumnReq> e : requirements(t, view).entrySet()) {
 				int k = e.getKey();
@@ -446,10 +471,12 @@ public final class BuildPlanner {
 			int[] now = new int[64];
 			int fill = 0;
 			for (int k = 0; k < MapGeometry.KEYS; k++) {
-				boolean placedColor = color[k] >= 0 && (level[k] >= 2 || color[k] != 1);   // not the untouched grass
+				boolean placedColor = color[k] >= 0 && (airplace || level[k] >= 2 || color[k] != 1);   // not the untouched grass
 				if (placedColor) now[color[k]]++;
-				// supports: blocks above the ground under a color top, or the whole stack of a reference
-				fill += Math.max(0, level[k] - GROUND - (placedColor && level[k] >= 2 ? 1 : 0));
+				// supports: blocks above the ground under a color top, or the whole stack of a reference; with airplace,
+				// one block per reference and none under a color
+				if (airplace) fill += color[k] == FILL ? 1 : 0;
+				else fill += Math.max(0, level[k] - GROUND - (placedColor && level[k] >= 2 ? 1 : 0));
 			}
 			for (int c = 0; c < 64; c++) maxCol[c] = Math.max(maxCol[c], now[c]);
 			maxFill = Math.max(maxFill, fill);
@@ -473,6 +500,7 @@ public final class BuildPlanner {
 	Ops columnOps(Surface s, ColumnReq req) {
 		if (s == null) s = unknown();
 		if (satisfied(s, req)) return Ops.NONE;
+		if (airplace) return airplaceOps(s, req);
 		List<String> places = new ArrayList<>();
 		int cur = s.level();
 		for (int i = cur; i < 0; i++) places.add(null);  // a deeper hole: fill up to level 0 first
@@ -494,6 +522,39 @@ public final class BuildPlanner {
 			size++;
 		}
 		return new Ops(mined, places);
+	}
+
+	/**
+	 * Airplace: mine every block above the wanted level (top first) and a wrong block at it, then airplace one
+	 * block there. Blocks below the surface are known from the stack (levels 0..surface) or else taken as air.
+	 */
+	private Ops airplaceOps(Surface s, ColumnReq req) {
+		int want = req.level(), col = req.color();
+		List<String> mined = new ArrayList<>();
+		for (int lv = s.level(); lv > want; lv--) {
+			String item = airplaceItemAt(s, lv);
+			if (item != null) mined.add(drop(item));
+		}
+		String at = s.level() >= want ? airplaceItemAt(s, want) : null;
+		boolean keep = at != null && (col == ColumnReq.ANY || colorOfItem.getOrDefault(at, UNKNOWN_COLOR) == col
+			|| want == s.level() && s.color() == col);
+		if (at != null && !keep) mined.add(drop(at));
+		if (keep) return new Ops(mined, List.of());
+		List<String> places = new ArrayList<>();
+		places.add(col == ColumnReq.ANY ? null : itemOf(col));
+		return new Ops(mined, places);
+	}
+
+	/** Item of the block at a level of an airplace column, null for air or unknown. */
+	private String airplaceItemAt(Surface s, int lv) {
+		if (lv < 0 || lv > s.level()) return null;
+		List<String> st = s.stack();
+		if (st != null && st.size() == s.level() + 1) {
+			String item = st.get(lv);
+			return item == null || item.equals("minecraft:air") ? null : item;
+		}
+		if (lv == s.level()) return itemOf(s.color());
+		return null;
 	}
 
 	/** Items of the blocks at levels 1..cur, bottom to top, from the stack when known. */
@@ -601,7 +662,7 @@ public final class BuildPlanner {
 		for (Map.Entry<Integer, ColumnReq> e : req.entrySet()) all.add(new ColumnEdit(e.getKey(), e.getValue(), false));
 		if (recycle != null)
 			for (int k : recycle)
-				if (!required.contains(k)) all.add(new ColumnEdit(k, new ColumnReq(GROUND, ColumnReq.ANY), true));
+				if (!required.contains(k)) all.add(new ColumnEdit(k, new ColumnReq(floorLevel(), ColumnReq.ANY), true));
 		all.sort((a, b2) -> {
 			int sa = px(a.key()) / SLICE, sb = px(b2.key()) / SLICE;
 			if (sa != sb) return Integer.compare(sa, sb);

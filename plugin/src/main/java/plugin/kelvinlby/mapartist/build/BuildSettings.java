@@ -32,6 +32,11 @@ public class BuildSettings {
 	 * pickaxe): the current one plus others in reach. 1 = one at a time.
 	 */
 	public int instantBreaks = 3;
+	/**
+	 * Airplace every block (the server must allow placing against air): no supports, nothing dug, the platform's floor
+	 * never touched; the four levels are the four blocks above it.
+	 */
+	public boolean airplace = false;
 	/** Carry one spare non-mending pickaxe. */
 	public boolean spareTool = false;
 	/** Shulker boxes used as palettes (§8). 0 = off. Not implemented yet: must be 0. */

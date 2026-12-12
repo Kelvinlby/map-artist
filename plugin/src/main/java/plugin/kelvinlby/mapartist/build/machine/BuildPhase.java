@@ -161,6 +161,7 @@ final class BuildPhase {
 	/** Tells the planner the untouched ground's color, read under the bot (it stands on the ground at the depot). */
 	private static void groundColor(Run r, BuildPlanner planner) {
 		var cell = r.record.task.cell();
+		if (cell.airplace()) return; // the floor is untouched: unseen columns are empty
 		var s = r.ctx().world.at(cell.pixelX((int) Math.floor(Game.x())), cell.pixelY((int) Math.floor(Game.z())));
 		if (s != null && s.level() == BuildPlanner.GROUND && s.color() > 0) planner.groundColor(s.color());
 	}

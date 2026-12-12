@@ -110,7 +110,7 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
 | `taskId` | string, required | the website's id for the task; echoed as `status.task.id` and in every `task` event |
 | `blueprint` | string, required | base64 of exactly 16384 bytes, one per map pixel, indexed `x + 128·y`; each byte is `colorId·4 + shade` (shade 0 LOW, 1 NORMAL, 2 HIGH) |
 | `palette` | object, required | map color id (decimal string key) → block item id that gives that color, for every color the blueprint uses |
-| `platform` | `{a, b, groundY}` integers, required | the map cell: the map covers X `[128a−64, 128a+63]`, Z `[128b−64, 128b+63]`; `groundY` is the Y of the ground block. The build uses `groundY−1 .. groundY+2` |
+| `platform` | `{a, b, groundY}` integers, required | the map cell: the map covers X `[128a−64, 128a+63]`, Z `[128b−64, 128b+63]`; `groundY` is the Y of the floor block: the ground, or a platform of any block (glass, sea lantern...). The build uses `groundY−1 .. groundY+2`, digging into the floor; with `settings.airplace`, the four blocks above it, the floor untouched |
 | `restockChests` | object, required | item id → `{x, y, z}` of the one chest holding it: every palette item, the filler item, `minecraft:map` and `minecraft:glass_pane` |
 | `filler` | string, default `minecraft:cobblestone` | item used for supports and references; must have a restock chest |
 | `dumpChest` | `{x, y, z}` | the bot's original items go here; tools and totems come from here |
@@ -136,6 +136,7 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
 | `onStranger` | `"IGNORE"` | `IGNORE`, `PAUSE` or `DISCONNECT` when a stranger comes into visual range |
 | `cleanup` | `"LEAVE"` | `LEAVE` or `RECOVER` (mine the platform's blocks back into their chests) |
 | `tools` | `[]` | one extra tool item id for hotbar 3, e.g. `minecraft:shears` (pickaxe, shovel and axe are always part of the kit; later entries are ignored) |
+| `airplace` | `false` | airplace every block (the server must allow placing against air): no supports, nothing dug, the floor never touched |
 | `instantBreaks` | `3` | blocks broken in one tick when the held tool breaks them instantly (the current one plus others in reach); `1` = one at a time, at most `8` |
 | `spareTool` | `false` | carry one spare non-mending pickaxe |
 | `shulkers` | `0` | shulker palettes; not implemented yet, must be `0` |

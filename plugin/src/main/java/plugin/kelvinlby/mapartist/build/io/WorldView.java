@@ -76,7 +76,8 @@ public final class WorldView implements SurfaceView {
 		WalkWorld w = WalkWorld.current();
 		if (!w.loaded(x, z)) return null;
 		int g = cell.groundY();
-		int bottom = Math.max(w.bottomY(), g - 1 - DEEP);
+		// with airplace only levels 0..: the floor and whatever lies below it are not the column
+		int bottom = cell.airplace() ? g - 1 : Math.max(w.bottomY(), g - 1 - DEEP);
 		for (int y = g + 4; y >= bottom; y--) {
 			int s = w.state(x, y, z);
 			if (s == States.UNKNOWN) return null;
@@ -86,7 +87,7 @@ public final class WorldView implements SurfaceView {
 			if (f != null && !sturdyTop(s, x, y, z)) color = f.lava() ? FIRE : WATER;
 			return new Surface(cell.level(y), color, stack(w, x, z, g - 1, y));
 		}
-		return new Surface(cell.level(bottom), NONE, List.of());
+		return new Surface(cell.airplace() ? -1 : cell.level(bottom), NONE, List.of());
 	}
 
 	/** Item ids of the blocks from {@code fromY} up to {@code toY}, bottom to top; {@code minecraft:air} for air. */

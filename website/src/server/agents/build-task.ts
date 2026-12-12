@@ -14,7 +14,7 @@ const ENUMS: Record<string, readonly string[]> = {
   cleanup: ['LEAVE', 'RECOVER'],
 };
 const INTS = ['holdTicks', 'toolReserve', 'foodReserve', 'healthLow', 'shulkers'];
-const BOOLS = ['spareTool', 'sprintJump', 'restoreInventory', 'deliverOnCancel'];
+const BOOLS = ['airplace', 'spareTool', 'sprintJump', 'restoreInventory', 'deliverOnCancel'];
 const STATIONS = ['dumpChest', 'foodChest', 'productChest', 'cartographyTable', 'spawnPoint'] as const;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 

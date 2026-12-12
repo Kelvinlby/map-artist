@@ -71,6 +71,7 @@ src/main/java/plugin/kelvinlby/mapartist/
 - Inputs that must win over the machine's per-tick stand-still request (I6, priority 8000, first in the tick) go in at `Walker.INPUT_PRIORITY + 1`.
 - The band is usually out of view from the depot: the planner treats unseen columns as untouched ground of `groundColor` (sampled under the bot); the editor re-reads every column live.
 - The depot is likewise out of view from the band: a container op whose chest's chunk is not loaded first walks toward its column until stand spots can be read.
+- `settings.airplace`: levels are the 4 blocks above the floor (`Cell.airplace`, internal G = floor + 2), columns start empty (planner level -1), the editor airplaces with its own use-item-on packet.
 - Kit: hotbar 0 pickaxe, 1 shovel, 2 axe (`Inventory.Tool`), 3 an optional extra tool, 4-6 blocks, 7 food, 8 the map. Mining takes the fastest hotbar tool not at `toolReserve`; the xp bath mends every damaged mending tool in one visit.
 
 ### Config

@@ -2,15 +2,22 @@
 """Map-art lab: the platform of doc/platform.md for cell (0, 0) on the walk lab's superflat world, and a test task.
 
     lab.py platform [kind]   print the server console commands that build and stock the platform
-    lab.py task [kind]       print the task JSON (kind: patch (default), tiny, image, colors)
+    lab.py task [kind]       print the task JSON (kind: patch (default), tiny, image, colors, landscape)
+    lab.py preview [kind]    write out/<kind>.png, the blueprint as the map will show it
+    landscape is built on a glass platform in the air (lab.py platform landscape)
 """
 import base64
 import json
 import sys
 
-A, B, G = 0, 0, -61              # cell and ground Y (superflat grass)
+KIND = sys.argv[2] if len(sys.argv) > 2 else "patch"
+GLASS_KINDS = {"landscape"}      # built on a glass floor in the air, with settings.airplace
+GLASS = KIND in GLASS_KINDS
+GLASS_Y = -30                    # the glass layer, 30 blocks above the superflat ground
+A, B = 0, 0
+G = GLASS_Y if GLASS else -61    # the floor block: the glass layer, or the superflat grass
 CX, CZ = 128 * A, 128 * B
-Y1 = G + 1                       # station blocks stand on the ground
+Y1 = GLASS_Y + 1 if GLASS else G + 1   # station blocks stand on the ground or on the glass
 BOT = "WalkBot"
 
 GRASS = 1
@@ -44,7 +51,7 @@ SPAWN = (CX - 2, Y1, CZ + 80)
 
 
 def palette(kind):
-    return ALL_COLORS if kind == "colors" else PALETTE
+    return ALL_COLORS if kind in ("colors", "landscape") else PALETTE
 
 
 def restock(kind):
@@ -99,9 +106,13 @@ def platform(kind):
     z0, z1 = CZ - 72, CZ + 200         # north strip .. end of the lane
     c = [f"forceload add {x0} {z0} {x1} {z1}", "difficulty peaceful", "gamerule spawn_mobs false", "gamerule spawn_monsters false",
          "gamerule keep_inventory false", "kill @e[type=!player,type=!experience_orb]"]
-    c += fill_boxes(x0, x1, G + 1, G + 12, z0, z1, "air")
-    c += fill_boxes(x0, x1, G - 2, G - 1, z0, z1, "dirt")
-    c += fill_boxes(x0, x1, G, G, z0, z1, "grass_block")
+    if GLASS:
+        c += fill_boxes(x0, x1, GLASS_Y + 1, GLASS_Y + 14, z0, z1, "air")
+        c += fill_boxes(x0, x1, GLASS_Y, GLASS_Y, z0, z1, "glass")
+    else:
+        c += fill_boxes(x0, x1, G + 1, G + 12, z0, z1, "air")
+        c += fill_boxes(x0, x1, G - 2, G - 1, z0, z1, "dirt")
+        c += fill_boxes(x0, x1, G, G, z0, z1, "grass_block")
     # stations
     c.append(chest(DUMP, kit(), "east"))
     c.append(chest(FOOD, stacks("minecraft:golden_carrot", 9), "east"))
@@ -112,7 +123,7 @@ def platform(kind):
         c.append(chest(pos, stacks(item, n), "west"))
     c += bath()
     sx, sy, sz = SPAWN
-    c += [f"setworldspawn {sx} {sy} {sz}", f"spawnpoint {BOT} {sx} {sy} {sz}"]
+    c += [f"setworldspawn {sx} {sy} {sz}", f"spawnpoint {BOT} {sx} {sy} {sz}", f"tp {BOT} {sx} {sy} {sz}"]
     return c
 
 
@@ -200,8 +211,77 @@ def all_colors():
     return bp
 
 
+def map_rgb():
+    """Map color id -> base RGB, from doc/map-color-table.md."""
+    import os, re
+    out = {}
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "doc", "map-color-table.md")
+    for line in open(path):
+        m = re.match(r"\| (\d+) \| \w+ \| #([0-9A-Fa-f]{6}) ", line)
+        if m:
+            h = m.group(2)
+            out[int(m.group(1))] = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    return out
+
+
+def landscape():
+    """A painted landscape (sky, sun, two mountain ridges, a lake, a meadow) dithered (Floyd-Steinberg) over every
+    color in all 3 shades: the dense, many-colors-per-area case of a real image map."""
+    import math
+    rgb = map_rgb()
+    shades = []
+    for c in sorted(ALL_COLORS):
+        for sh, m in ((0, 180), (1, 220), (2, 255)):
+            shades.append((c * 4 + sh, tuple(v * m // 255 for v in rgb[c])))
+
+    def mix(a, b, t):
+        return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+
+    img = [[(0.0, 0.0, 0.0)] * 128 for _ in range(128)]
+    for y in range(128):
+        for x in range(128):
+            col = mix((70, 120, 210), (235, 205, 170), min(1, y / 62))                        # sky
+            d = math.hypot(x - 92, y - 28)
+            if d < 11:
+                col = (255, 235, 140)                                                          # sun
+            elif d < 22:
+                col = mix((255, 220, 150), col, (d - 11) / 11)
+            far = 52 + 9 * math.sin(x / 9.0) + 4 * math.sin(x / 3.7 + 1)
+            near = 66 + 7 * math.sin(x / 13.0 + 2) + 3 * math.sin(x / 4.3)
+            if y > far:
+                col = mix((120, 125, 160), (90, 95, 130), min(1, (y - far) / 20))              # far ridge
+                if y < far + 4:
+                    col = mix((240, 240, 250), col, (y - far) / 4)                             # snow line
+            if y > near:
+                col = mix((125, 95, 60), (80, 60, 40), min(1, (y - near) / 18))                # near ridge
+            if 86 <= y < 100:
+                col = mix((70, 120, 185), (40, 80, 140), (y - 86) / 14)                        # lake
+                if abs(x - 92) < 6 - (y - 86) / 3:
+                    col = mix(col, (250, 220, 140), 0.6)                                       # sun reflection
+            if y >= 100:
+                col = mix((95, 160, 60), (45, 100, 35), (y - 100) / 28)                        # meadow
+                if (x * 7 + y * 13) % 29 == 0:
+                    col = (230, 80, 90) if x % 2 else (240, 230, 90)                           # flowers
+            img[y][x] = col
+    out = bytearray(16384)
+    for y in range(128):
+        for x in range(128):
+            r, g, b = img[y][x]
+            best = min(shades, key=lambda s: (s[1][0] - r) ** 2 * 2 + (s[1][1] - g) ** 2 * 4 + (s[1][2] - b) ** 2 * 3)
+            out[x + 128 * y] = best[0]
+            er, eg, eb = r - best[1][0], g - best[1][1], b - best[1][2]
+            for dx, dy, w in ((1, 0, 7), (-1, 1, 3), (0, 1, 5), (1, 1, 1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < 128 and ny < 128:
+                    p = img[ny][nx]
+                    img[ny][nx] = (p[0] + er * w / 16, p[1] + eg * w / 16, p[2] + eb * w / 16)
+    return out
+
+
 def blueprint(kind):
     """All grass NORMAL (the untouched ground) plus a test patch, or the whole test image."""
+    if kind == "landscape":
+        return base64.b64encode(bytes(landscape())).decode()
     if kind == "image":
         return base64.b64encode(bytes(image())).decode()
     if kind == "colors":
@@ -232,7 +312,7 @@ def task(kind):
         "filler": FILLER,
         "dumpChest": pos(DUMP), "foodChest": pos(FOOD), "productChest": pos(PRODUCT),
         "cartographyTable": pos(TABLE), "xpBath": pos(BATH), "spawnPoint": pos(SPAWN),
-        "settings": {},
+        "settings": {"airplace": True} if GLASS else {},
     }
 
 
@@ -240,6 +320,21 @@ if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else ""
     if what == "platform":
         print("\n".join(platform(sys.argv[2] if len(sys.argv) > 2 else "patch")))
+    elif what == "preview":
+        import os, struct, zlib
+        bp = base64.b64decode(blueprint(KIND))
+        rgb = map_rgb()
+        rows = b""
+        for y in range(128):
+            line = b"".join(bytes(v * (180, 220, 255, 135)[bp[x + 128 * y] & 3] // 255 for v in rgb.get(bp[x + 128 * y] >> 2, (0, 0, 0))) * 4
+                            for x in range(128))
+            rows += (b"\0" + line) * 4
+        chunk = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d))
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 512, 512, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+        os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), "out"), exist_ok=True)
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", KIND + ".png")
+        open(path, "wb").write(png)
+        print(path)
     elif what == "counts":
         from collections import Counter
         print(Counter((v // 4, v % 4) for v in image()))

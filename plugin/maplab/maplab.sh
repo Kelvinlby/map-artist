@@ -28,7 +28,7 @@ case "${1:-}" in
   start|restart|stop) "$WALKLAB/lab.sh" "$1" ;;
   mc) shift; "$WALKLAB/lab.sh" mc "$@" ;;
   platform)
-    "$WALKLAB/lab.sh" mc "tp WalkBot -2 -60 84" ; sleep 3
+    "$WALKLAB/lab.sh" mc "tp WalkBot 0 -60 84" ; sleep 1
     python3 -I "$LAB/lab.py" platform "${2:-patch}" > "$OUT/platform.mcfunction"
     while IFS= read -r c; do "$WALKLAB/lab.sh" mc "$c"; sleep 0.05; done < "$OUT/platform.mcfunction"
     sleep 2

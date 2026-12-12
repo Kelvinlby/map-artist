@@ -81,6 +81,8 @@ export interface BuildSettings {
   cleanup: Cleanup;
   /** One extra tool item id for hotbar 3 (pickaxe, shovel and axe are always carried); later entries are ignored. */
   tools: string[];
+  /** Airplace every block: no supports, nothing dug, the platform floor (any block) untouched. */
+  airplace: boolean;
   /** Blocks broken in one tick when the tool breaks them instantly; 1 = one at a time, at most 8. */
   instantBreaks: number;
   spareTool: boolean;
@@ -103,6 +105,7 @@ export const BUILD_SETTINGS_DEFAULTS: BuildSettings = {
   onStranger: 'IGNORE',
   cleanup: 'LEAVE',
   tools: [],
+  airplace: false,
   instantBreaks: 3,
   spareTool: false,
   shulkers: 0,

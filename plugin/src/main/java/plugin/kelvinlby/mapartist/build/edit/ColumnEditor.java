@@ -37,9 +37,12 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Predicate;
 
+import org.geysermc.mcprotocollib.protocol.data.game.entity.player.Hand;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.PlayerAction;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPlayerActionPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundPunchPacket;
+import org.geysermc.mcprotocollib.protocol.packet.ingame.serverbound.player.ServerboundUseItemOnPacket;
 
 import static com.zenith.Globals.BOT;
 import static com.zenith.Globals.CACHE;
@@ -362,7 +365,7 @@ public final class ColumnEditor implements Activity {
 		int h = e.dead() ? 1 : e.want().level();
 		boolean any = e.dead() || e.want().any();
 		if (e.dead()) {
-			if (s.level() <= 1) return null;
+			if (s.level() <= cell.floorLevel()) return null;
 			return new Op(true, cell.surface(px, py, s.level()), null);
 		}
 		if (s.level() > h) return new Op(true, cell.surface(px, py, s.level()), null);
@@ -370,10 +373,11 @@ public final class ColumnEditor implements Activity {
 			if (any || s.color() == e.want().color()) return null;
 			return new Op(true, cell.surface(px, py, h), null);
 		}
-		BlockPos target = cell.surface(px, py, s.level() + 1);
+		// With airplace the block goes straight to its level; on the ground it is stacked one level at a time
+		BlockPos target = cell.surface(px, py, cell.airplace() ? h : s.level() + 1);
 		if (!BlockPlacer.free(target)) return new Op(true, target, null); // A NONE block (glass, a torch...) in the way
 		String item;
-		if (s.level() + 1 == h && !any) {
+		if ((cell.airplace() || s.level() + 1 == h) && !any) {
 			item = ctx.task.palette.get(e.want().color());
 			if (item == null) {
 				fail("no palette item for color " + e.want().color(), null);
@@ -445,9 +449,28 @@ public final class ColumnEditor implements Activity {
 		return Rotations.eyes();
 	}
 
-	/** The point a click aims at: the block's middle to mine, the middle of the support's UP face to place. */
-	private static Vec3 hit(Op op) {
-		return op.mine() ? BlockBreaker.point(op.pos()) : Vec3.atCenterOf(op.pos()).add(0, -0.5, 0);
+	/**
+	 * The point a click aims at: the block's middle to mine; to place, the middle of the support's UP face, or with airplace
+	 * (airplace) the middle of the target's own face toward the eyes.
+	 */
+	private Vec3 hit(Op op, Vec3 eyes) {
+		if (op.mine()) return BlockBreaker.point(op.pos());
+		if (cell.airplace()) return facePoint(op.pos(), face(op.pos(), eyes));
+		return Vec3.atCenterOf(op.pos()).add(0, -0.5, 0);
+	}
+
+	/** The middle of a block face. */
+	private static Vec3 facePoint(BlockPos pos, org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction face) {
+		double x = 0.5, y = 0.5, z = 0.5;
+		switch (face) {
+			case UP -> y = 1;
+			case DOWN -> y = 0;
+			case EAST -> x = 1;
+			case WEST -> x = 0;
+			case SOUTH -> z = 1;
+			case NORTH -> z = 0;
+		}
+		return new Vec3(pos.getX() + x, pos.getY() + y, pos.getZ() + z);
 	}
 
 	/** Whether the op can be clicked from these eyes with the feet at (fx, fy, fz). */
@@ -455,9 +478,15 @@ public final class ColumnEditor implements Activity {
 		BlockPos pos = op.pos();
 		// Never inside or on the column being edited
 		if ((int) Math.floor(fx) == pos.getX() && (int) Math.floor(fz) == pos.getZ()) return false;
-		Vec3 hit = hit(op);
+		Vec3 hit = hit(op, eyes);
 		if (eyes.distanceTo(hit) > Rotations.reach() - 0.05) return false;
 		if (op.mine()) return Hands.clear(eyes, hit, pos);
+		if (cell.airplace()) {
+			// airplace: any face in reach and in sight, the block clear of the body
+			AABB body = new AABB(fx - 0.3, fy, fz - 0.3, fx + 0.3, fy + 1.8, fz + 0.3);
+			if (body.intersects(new AABB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1))) return false;
+			return Hands.clear(eyes, hit, pos);
+		}
 		// The UP face is clicked from above only
 		if (hit.y() > eyes.y() - 0.1) return false;
 		AABB body = new AABB(fx - 0.3, fy, fz - 0.3, fx + 0.3, fy + 1.8, fz + 0.3);
@@ -482,12 +511,12 @@ public final class ColumnEditor implements Activity {
 				int x = tx + dx, z = tz + dz;
 				long key = BlockPos.asLong(x, 0, z);
 				if (badStands.contains(key)) continue;
-				int feet = Hands.feetY(x, z, top, bottom, cell.groundY() + 1);
+				int feet = Hands.feetY(x, z, top, bottom, cell.standing(0).getY());
 				double fx = x + 0.5, fz = z + 0.5;
 				Vec3 eyes = new Vec3(fx, feet + Hands.EYES, fz);
 				if (op != null) {
 					if (!reachable(op, eyes, fx, feet, fz)) continue;
-					if (eyes.distanceTo(hit(op)) > Rotations.reach() - REACH_MARGIN) continue;
+					if (eyes.distanceTo(hit(op, eyes)) > Rotations.reach() - REACH_MARGIN) continue;
 				} else if (dz < 1 || Math.abs(dx) > 1) continue;
 				double score = penalty(x, z, dz) * 4 + Math.hypot(fx - BOT.getX(), fz - BOT.getZ()) * 0.5;
 				if (score < best) {
@@ -654,6 +683,51 @@ public final class ColumnEditor implements Activity {
 			: org.geysermc.mcprotocollib.protocol.data.game.entity.object.Direction.NORTH;
 	}
 
+	/**
+	 * Airplace ({@code settings.airplace}): the block goes into the air at its level, nothing under it. Looks at the middle of the
+	 * target's face toward the eyes, and once the server has that look (sent the tick before), sends the use-item-on
+	 * for the target block itself - the server places into a clicked block that is replaceable (air) - plus the swing.
+	 * Numbered from ZenithProxy's prediction sequence like its own clicks.
+	 */
+	private void airplacing(BlockPos target) {
+		if (clicks > 0 && ticks < PLACE_WAIT) return; // Waiting for the server
+		if (clicks >= PLACE_CLICKS) {
+			opFailed("airplace refused at " + target.toShortString());
+			return;
+		}
+		if (ticks > PLACE_WAIT * (PLACE_CLICKS + 4)) {
+			opFailed("could not airplace " + op.item());
+			return;
+		}
+		int held = Hands.holdItem(this, op.item(), ctx.settings.tools, rotate);
+		if (held < 0) {
+			fail("missing " + op.item(), op.item());
+			return;
+		}
+		if (held == 0) return;
+		Vec3 eyes = eyes();
+		if (!reachable(op, eyes, BOT.getX(), BOT.getY(), BOT.getZ())) {
+			phase = Phase.PLAN;
+			return;
+		}
+		var face = face(target, eyes);
+		Vec3 hit = facePoint(target, face);
+		Rotations.Rotation look = Rotations.to(hit);
+		Hands.submit(this, Input.builder(), look);
+		float dyaw = plugin.kelvinlby.mapartist.navigate.geom.Mth.wrapDegrees(BOT.getYaw() - look.yaw());
+		if (Math.abs(dyaw) > 3 || Math.abs(BOT.getPitch() - look.pitch()) > 3) return; // the look goes out this tick
+		var prediction = CACHE.getChunkCache().getBlockStatePredictionHandler();
+		var client = Proxy.getInstance().getClient();
+		try (var p = prediction.startPredicting()) {
+			client.sendAsync(new ServerboundUseItemOnPacket(target.getX(), target.getY(), target.getZ(), face, Hand.MAIN_HAND,
+				(float) (hit.x() - target.getX()), (float) (hit.y() - target.getY()), (float) (hit.z() - target.getZ()), false, false,
+				p.currentSequence()));
+		}
+		client.sendAsync(ServerboundPunchPacket.INSTANCE);
+		clicks++;
+		ticks = 0;
+	}
+
 	/** The column key of a block of the cell. */
 	private int keyOf(BlockPos pos) {
 		return MapGeometry.key(cell.pixelX(pos.getX()), cell.pixelY(pos.getZ()));
@@ -664,6 +738,10 @@ public final class ColumnEditor implements Activity {
 		ticks++;
 		if (BlockPlacer.placed(target)) {
 			changed();
+			return;
+		}
+		if (cell.airplace()) {
+			airplacing(target);
 			return;
 		}
 		if (clicks > 0 && ticks < PLACE_WAIT) return; // Waiting for the server
