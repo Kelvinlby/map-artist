@@ -154,10 +154,22 @@ public final class Walker {
 	}
 
 	public synchronized CompletableFuture<Result> walkTo(WalkPlanner.Goal goal, Options options) {
+		return walkTo(goal, options, true);
+	}
+
+	/**
+	 * A walk on foot all the way: the {@link Flight} is not asked (walks to pick up drops, which a bounce would slide
+	 * past).
+	 */
+	public synchronized CompletableFuture<Result> walkOnFoot(int x, Integer y, int z, Options options) {
+		return walkTo(new WalkPlanner.Goal(x, y, z), options, false);
+	}
+
+	private CompletableFuture<Result> walkTo(WalkPlanner.Goal goal, Options options, boolean mayFly) {
 		finish(Outcome.CANCELLED, "replaced by a new walk");
 		holding = false;
 		trip = new Trip(goal, options, new CompletableFuture<>());
-		Flight f = flight;
+		Flight f = mayFly ? flight : null;
 		try {
 			leg = f == null ? null : f.leg(goal, options);
 		} catch (RuntimeException e) {

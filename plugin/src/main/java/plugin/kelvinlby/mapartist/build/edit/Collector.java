@@ -81,7 +81,7 @@ public final class Collector implements Activity {
 				target = next;
 				tries.put(next.entityId(), SPOTS);
 				BlockPos at = BlockPos.containing(next.x(), next.y(), next.z());
-				walk = ctx.walker.walkTo(at.getX(), at.getY(), at.getZ(), digWalk());
+				walk = ctx.walker.walkOnFoot(at.getX(), at.getY(), at.getZ(), digWalk()); // never a bounce to a drop
 				ticks = 0;
 				arrivedTicks = 0;
 				return Status.RUNNING;
@@ -95,7 +95,7 @@ public final class Collector implements Activity {
 			target = next;
 			tries.merge(next.entityId(), 1, Integer::sum);
 			tried.computeIfAbsent(next.entityId(), k -> new ArrayList<>()).add(spot);
-			walk = ctx.walker.walkTo(spot.getX(), spot.getY(), spot.getZ(), WALK);
+			walk = ctx.walker.walkOnFoot(spot.getX(), spot.getY(), spot.getZ(), WALK);
 			ticks = 0;
 			arrivedTicks = 0;
 		} catch (Exception e) {

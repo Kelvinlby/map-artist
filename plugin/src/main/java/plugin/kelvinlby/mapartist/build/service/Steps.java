@@ -118,13 +118,22 @@ public final class Steps {
 
 	/** Walks with the walker; DONE on arrival (the walker then holds the block), FAILED otherwise. */
 	public static Activity walk(Walker walker, int x, Integer y, int z, Walker.Options options) {
+		return walk(walker, x, y, z, options, true);
+	}
+
+	/** {@link #walk}, on foot all the way (no elytra bounce): a walk to pick up drops. */
+	public static Activity walkOnFoot(Walker walker, int x, Integer y, int z, Walker.Options options) {
+		return walk(walker, x, y, z, options, false);
+	}
+
+	private static Activity walk(Walker walker, int x, Integer y, int z, Walker.Options options, boolean mayFly) {
 		return new Activity() {
 			private CompletableFuture<Walker.Result> future;
 			private String failure;
 
 			@Override
 			public Status tick() {
-				if (future == null) future = walker.walkTo(x, y, z, options);
+				if (future == null) future = mayFly ? walker.walkTo(x, y, z, options) : walker.walkOnFoot(x, y, z, options);
 				if (!future.isDone()) return Status.RUNNING;
 				Walker.Result r = future.join();
 				if (r.outcome() == Walker.Outcome.ARRIVED) return Status.DONE;

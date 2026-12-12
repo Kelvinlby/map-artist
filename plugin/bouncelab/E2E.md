@@ -19,6 +19,8 @@ Branch `worktree-elytra-flight` of https://github.com/Kelvinlby/map-artist (the 
   or a stall parks it early. Shortest runway that starts a bounce: 32 blocks.
 * `navigate/Walker`: `Walker.flight(hook)` is asked at the start of every walk and may return a leg run before the
   walk; the walk then finishes block-precise from wherever the leg ended.
+* Walks to pick up drops never bounce: `Collector`'s walks and the death-recovery walk use `Walker.walkOnFoot` (skips
+  the hook), and the hook is off in state COLLECT.
 * `build/service/ElytraTravel`: the build's hook. Bounces only while a task works (states FETCH_MAP to CLEANUP), with
   `engine.elytraBounce` on (agent config, default true), on the ground, food above 6, a **worn** elytra with durability
   for the trip (distance / 15 + 11), and 32+ blocks of runway.
@@ -185,9 +187,10 @@ Watch `walklab/out/zenith.out` (the maplab writes ZenithProxy's log there) and `
 | K4 | task | the task ends DONE with the usual result (all pixels verified, map delivered) |
 | K5 | RESTORE | the iron chestplate is worn again, the elytra is back in the dump chest, `task.json` `chestplate` null, AutoArmor back to its value before the task (ZenithProxy `run/config.json`, `client.extra.autoArmor.enabled`) |
 | K6 | own elytra | repeat with the bot wearing an elytra before the task and none in the dump chest: it keeps the elytra on through RESTORE, `elytraFromDump` false |
+| K8 | no bounce to drops | no `bouncing toward` line while the task is in COLLECT (`maplab.sh watch` prints the states; match the log times), and none right after a death on the way back to the death position (optional: `maplab.sh mc "kill WalkBot"` mid-task) |
 | K7 | switch off | with `engine.elytraBounce: false` in `run/plugins/map-artist/config.json` (ZenithProxy stopped while editing), no `bouncing toward` lines and no elytra fetched |
 
-If time is short, K1, K2, K4 and K5 matter most.
+If time is short, K1, K2, K4, K5 and K8 matter most.
 
 ## 5. Report
 
@@ -195,7 +198,7 @@ Send back:
 
 1. The three commit hashes (map-artist, Folia, Grim) and the JDK version.
 2. `bouncelab/out/results.txt` in full, plus the 1500-block course line.
-3. B1 to B8 and K1 to K7, each pass / fail / not run, with the evidence line.
+3. B1 to B8 and K1 to K8, each pass / fail / not run, with the evidence line.
 4. Every Grim alert verbatim, with the course it came from.
 5. Any change made to the lab script or plugin code to get through, as a diff, each with the reason. Push nothing to
    the author's repository unless told to.
