@@ -82,6 +82,12 @@ final class Run {
 	final Map<String, Integer> missingRuns = new HashMap<>();
 	/** Last known restock chest contents, item id -> count (from peeks and transfers). */
 	final Map<String, Integer> chestStock = new HashMap<>();
+	/**
+	 * The last surface seen of each column (MapGeometry key): the band and the dead columns behind it are mostly out of
+	 * view from the depot (view distance), so trips and loads are planned against what the bot last saw there, which is
+	 * what it built itself. Kept for the session; a column never seen falls back to the planner's default.
+	 */
+	final Map<Integer, plugin.kelvinlby.mapartist.build.plan.Surface> seen = new HashMap<>();
 	/** Supply last requested (to avoid repeating the same request every load). */
 	Map<String, Integer> lastSupply = Map.of();
 

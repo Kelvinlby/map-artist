@@ -21,6 +21,7 @@ import plugin.kelvinlby.mapartist.build.plan.ColumnReq;
 import plugin.kelvinlby.mapartist.build.plan.Load;
 import plugin.kelvinlby.mapartist.build.plan.MapGeometry;
 import plugin.kelvinlby.mapartist.build.plan.Surface;
+import plugin.kelvinlby.mapartist.build.plan.SurfaceView;
 import plugin.kelvinlby.mapartist.build.plan.Trip;
 import plugin.kelvinlby.mapartist.build.service.ServiceLayer;
 import plugin.kelvinlby.mapartist.navigate.Walker;
@@ -84,14 +85,15 @@ final class BuildPhase {
 		r.clearTrip();
 		r.remainingDemand = planner.demand(trip.index(), trips.size() - trip.index());
 		groundColor(r, planner);
-		r.req = planner.requirements(trip, ctx.world);
+		SurfaceView view = view(r);
+		r.req = planner.requirements(trip, view);
 		observe(r, null);
 		List<Integer> recycle = switch (rec.task.settings.recycle) {
 			case NONE -> List.of();
-			case ALL -> planner.dyingColumns(trip, ctx.world, rec::standing);
-			case SCARCE -> planner.scarce(trip, planner.dyingColumns(trip, ctx.world), ctx.world, stock(r));
+			case ALL -> planner.dyingColumns(trip, view, rec::standing);
+			case SCARCE -> planner.scarce(trip, planner.dyingColumns(trip, view), view, stock(r));
 		};
-		r.loads = planner.loads(trip, r.req, recycle, ctx.world, Inventory.blocks());
+		r.loads = planner.loads(trip, r.req, recycle, view, Inventory.blocks());
 		LOG.info("MapArtist: trip {}/{} rows {}..{}: {} loads, {} recycled columns", trip.index() + 1, trips.size(),
 			trip.firstRow(), trip.lastRow(), r.loads.size(), recycle.size());
 		if (rec.holdRow >= 0 || r.loads.isEmpty()) {
@@ -122,10 +124,11 @@ final class BuildPhase {
 		rec.holdRow = -1;
 		r.remainingDemand = Map.of();
 		observe(r, null);
-		List<Integer> left = planner.leftStanding(ctx.world, rec::standing);
+		SurfaceView view = view(r);
+		List<Integer> left = planner.leftStanding(view, rec::standing);
 		Trip last = planner.trips().getLast();
 		r.loads = left.isEmpty() ? List.of()
-			: planner.loads(new Trip(planner.trips().size(), last.lastRow(), last.lastRow()), Map.of(), left, ctx.world, Inventory.blocks());
+			: planner.loads(new Trip(planner.trips().size(), last.lastRow(), last.lastRow()), Map.of(), left, view, Inventory.blocks());
 		LOG.info("MapArtist: recovery: {} columns still hold blocks, {} loads", left.size(), r.loads.size());
 		if (rec.loadIndex >= 0 && rec.loadIndex < r.loads.size()) {
 			startLoad(r, r.loads.get(rec.loadIndex));
@@ -334,6 +337,10 @@ final class BuildPhase {
 				}
 				if (!shortfall.isEmpty() && !shortfall.keySet().equals(r.lastSupply.keySet())) r.ctx().reporter.supply(shortfall);
 				r.lastSupply = shortfall;
+				Map<String, Integer> carried = new java.util.TreeMap<>();
+				for (String item : loadItems(r)) carried.put(item, Inventory.count(item));
+				LOG.info("MapArtist: load {} of trip {} stocked: carried {}, planned withdraw {}, load columns wanting {}",
+					r.load.index(), r.record.tripIndex + 1, carried, r.load.withdraw(), grossColors(r));
 				r.go(State.TO_BAND);
 			}
 		}
@@ -435,6 +442,7 @@ final class BuildPhase {
 				// back to the depot for it twice this trip and still short: wait for supply instead of going round
 				r.pause("supply: " + a.missingItem(), a.missingItem());
 			} else if (a.missingItem() != null) {
+				logShort(r, a.missingItem());
 				r.extraWithdraw.merge(a.missingItem(), BuildPlanner.STACK, Integer::sum);
 				r.go(State.SERVICE_STOP); // back to the depot, then the rest of the load
 			} else if (a.failure() != null && a.failure().contains("inventory full")) {
@@ -445,6 +453,21 @@ final class BuildPhase {
 				r.pause("edit: " + a.failure(), null);
 			}
 		}
+	}
+
+	/**
+	 * Logs a load that ran out of an item: what it planned to withdraw, how many of its columns still want the item's
+	 * color, and what was left (to find where the plan and the game part ways).
+	 */
+	private static void logShort(Run r, String item) {
+		int wanting = 0;
+		Integer color = null;
+		for (var e : r.record.task.palette.entrySet()) if (e.getValue().equals(item)) color = e.getKey();
+		if (r.pending != null && color != null)
+			for (ColumnEdit e : r.pending) if (!e.dead() && !e.want().any() && e.want().color() == color) wanting++;
+		LOG.info("MapArtist: load {} of trip {} ran out of {}: planned withdraw {}, load columns wanting it {}, still to do {} of {} columns",
+			r.load.index(), r.record.tripIndex + 1, item, r.load.withdraw().getOrDefault(item, 0), grossColors(r).getOrDefault(item, 0),
+			wanting, r.pending == null ? 0 : r.pending.size());
 	}
 
 	/** §5.3: a color may be buried as a support only when chest plus carried stock is above its remaining demand plus a stack. */
@@ -464,8 +487,19 @@ final class BuildPhase {
 	/** Whether a drop in the trip's area has lain at least half the server's despawn time. */
 	private static boolean dropsDue(Run r) {
 		BlockPos[] box = tripBox(r);
-		return box != null && Drops.oldestMillis(box[0], box[1]) >= Drops.lifetimeMillis() / 2;
+		if (box == null) return false;
+		long oldest = Drops.oldestMillis(box[0], box[1]);
+		long life = Drops.lifetimeMillis();
+		if (oldest < life / 2) return false;
+		// collect as late as is safe: at 2/3 of the lifetime, less the time the collection itself takes (about 2 s a
+		// drop), but never before half of it. Every break-off costs the collection walk plus the walk back to the load
+		int drops = plugin.kelvinlby.mapartist.build.io.WorldView.drops(box[0], box[1]).size();
+		long due = Math.max(life / 2, life * 2 / 3 - COLLECT_MILLIS_PER_DROP * drops);
+		return oldest >= due;
 	}
+
+	/** Estimated collection time per drop waiting, for {@link #dropsDue}. */
+	private static final long COLLECT_MILLIS_PER_DROP = 2_000;
 
 	/** The whole trip's area plus 4 blocks for drops that bounce, from the floor to above the top layer; null when empty. */
 	private static BlockPos[] tripBox(Run r) {
@@ -544,15 +578,26 @@ final class BuildPhase {
 		BuildContext ctx = r.ctx();
 		BuildPlanner planner = r.planner();
 		if (keys == null) {
-			for (int k = 0; k < MapGeometry.KEYS; k++) observe(r.record, ctx, planner, k);
+			for (int k = 0; k < MapGeometry.KEYS; k++) observe(r, ctx, planner, k);
 		} else {
-			for (int k : keys) observe(r.record, ctx, planner, k);
+			for (int k : keys) observe(r, ctx, planner, k);
 		}
 	}
 
-	private static void observe(TaskRecord rec, BuildContext ctx, BuildPlanner planner, int k) {
+	private static void observe(Run r, BuildContext ctx, BuildPlanner planner, int k) {
 		Surface s = ctx.world.at(MapGeometry.px(k), MapGeometry.py(k));
-		if (s != null) rec.seen(k, planner.recyclable(s));
+		if (s == null) return;
+		r.record.seen(k, planner.recyclable(s));
+		r.seen.put(k, s);
+	}
+
+	/** The world as the planner should see it: live where in view, else the column as last seen ({@link Run#seen}). */
+	static SurfaceView view(Run r) {
+		BuildContext ctx = r.ctx();
+		return (px, py) -> {
+			Surface s = ctx.world.at(px, py);
+			return s != null ? s : r.seen.get(MapGeometry.key(px, py));
+		};
 	}
 
 	private static void audit(Run r) {
