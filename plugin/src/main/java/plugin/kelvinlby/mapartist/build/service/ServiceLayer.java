@@ -266,12 +266,19 @@ public final class ServiceLayer {
 
 		// The xp bath lever left on
 		BlockPos bath = ctx.task.xpBath;
+		if (bath != null) plugin.kelvinlby.mapartist.build.io.XpSense.scan(bath);
 		if (bath != null && !mending) {
 			BlockPos lever = Mend.findLever(bath);
-			Boolean powered = Mend.running(ctx, lever); // the bath runs (the lever's state, inverted on an inverted machine)
-			if (Boolean.TRUE.equals(powered) != ctx.record.leverOn && powered != null) {
-				ctx.record.leverOn = powered;
-				save();
+			// near the bath its bottles tell whether it runs, whatever its lever shows: bottles mean on; none for 5 s
+			// with the lever where it was seen stopped means off. Far from it the last word stands.
+			if (plugin.kelvinlby.mapartist.build.io.XpSense.near(bath)) {
+				boolean fired = plugin.kelvinlby.mapartist.build.io.XpSense.firedWithin(5_000);
+				Boolean byLever = Mend.running(ctx, lever);
+				Boolean runs = fired ? Boolean.TRUE : Boolean.FALSE.equals(byLever) ? Boolean.FALSE : null;
+				if (runs != null && runs != ctx.record.leverOn) {
+					ctx.record.leverOn = runs;
+					save();
+				}
 			}
 			if (ctx.record.leverOn) {
 				boolean near = lever != null ? Hands.inReach(lever) || Hands.distance(bath) <= 6 : Hands.distance(bath) <= 6;
