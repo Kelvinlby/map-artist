@@ -313,25 +313,26 @@ public final class BuildPlanner {
 	}
 
 	private Surface unknown() {
-		return airplace ? new Surface(EMPTY, 0, List.of()) : new Surface(GROUND, groundColor, List.of());
+		// a floor of color NONE (glass) under airplace shows nothing: an untouched column is empty
+		return airplace && groundColor == UNKNOWN_COLOR ? new Surface(EMPTY, 0, List.of()) : new Surface(GROUND, groundColor, List.of());
 	}
 
-	/** Planner level of an empty column with airplace (nothing on the floor). */
+	/** Planner level of an empty column: a floor of color NONE (glass) with nothing on it. */
 	public static final int EMPTY = -1;
 	private boolean airplace;
 
 	/**
-	 * Airplace (Cell#airplace): columns start empty on an untouched floor, every block is airplaced (no supports, nothing
-	 * dug), and dead columns are mined right down to the floor.
+	 * Airplace (Cell#airplace): every block goes straight to its level, no supports. Level 0 still replaces the floor
+	 * block. On a floor of color NONE (glass) untouched columns are empty.
 	 */
 	public void airplace(boolean on) {
 		this.airplace = on;
 		peak = null;
 	}
 
-	/** The level a dead column is mined down to. */
+	/** The level a dead column is mined down to: the floor. */
 	public int floorLevel() {
-		return airplace ? EMPTY : GROUND;
+		return GROUND;
 	}
 
 	/** Edits to bring a column to level v with top col (statemachine_sim {@code cost}). */
@@ -432,7 +433,7 @@ public final class BuildPlanner {
 			for (int c = 0; c < 64; c++) {
 				sum[c] += colorCount[t][c];
 				// NORMAL pixels of the ground's color stay untouched ground (level 1 under a level-1 neighbor): no block
-				if (!airplace && c == groundColor) sum[c] -= normalCount[t][c];
+				if (c == groundColor) sum[c] -= normalCount[t][c];
 			}
 		Map<String, Integer> out = new TreeMap<>();
 		for (int c = 0; c < 64; c++) if (sum[c] > 0) out.merge(palette.get(c), sum[c], Integer::sum);
@@ -448,8 +449,9 @@ public final class BuildPlanner {
 		if (peak != null) return peak;
 		final int FILL = -3;
 		int[] level = new int[MapGeometry.KEYS], color = new int[MapGeometry.KEYS];
-		Arrays.fill(level, floorLevel());
-		Arrays.fill(color, airplace ? -1 : 1);               // empty, or the untouched grass
+		Surface start = unknown();
+		Arrays.fill(level, start.level());
+		Arrays.fill(color, start.level() == EMPTY ? -1 : start.color());   // empty, or the untouched floor's color
 		SurfaceView view = (x, y) -> {
 			int k = key(x, y);
 			return new Surface(level[k], color[k], List.of());
@@ -459,7 +461,7 @@ public final class BuildPlanner {
 		for (Trip t : trips) {
 			for (int k : dyingColumns(t, view)) {
 				level[k] = floorLevel();
-				color[k] = airplace ? -1 : FILL;
+				color[k] = FILL;
 			}
 			for (Map.Entry<Integer, ColumnReq> e : requirements(t, view).entrySet()) {
 				int k = e.getKey();
@@ -471,7 +473,7 @@ public final class BuildPlanner {
 			int[] now = new int[64];
 			int fill = 0;
 			for (int k = 0; k < MapGeometry.KEYS; k++) {
-				boolean placedColor = color[k] >= 0 && (airplace || level[k] >= 2 || color[k] != 1);   // not the untouched grass
+				boolean placedColor = color[k] >= 0 && (level[k] != GROUND || color[k] != start.color());   // not the untouched floor
 				if (placedColor) now[color[k]]++;
 				// supports: blocks above the ground under a color top, or the whole stack of a reference; with airplace,
 				// one block per reference and none under a color

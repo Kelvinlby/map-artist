@@ -76,7 +76,7 @@ public final class WorldView implements SurfaceView {
 		WalkWorld w = WalkWorld.current();
 		if (!w.loaded(x, z)) return null;
 		int g = cell.groundY();
-		// with airplace only levels 0..: the floor and whatever lies below it are not the column
+		// with airplace only levels 0..: below that is air under a platform, not part of the column
 		int bottom = cell.airplace() ? g - 1 : Math.max(w.bottomY(), g - 1 - DEEP);
 		for (int y = g + 4; y >= bottom; y--) {
 			int s = w.state(x, y, z);

@@ -7,9 +7,9 @@ import plugin.kelvinlby.mapartist.navigate.geom.BlockPos;
  * north to south (row -1 is the strip north of the map); planner level 0..3 is surface Y {@code G-1 .. G+2}.
  * Standing row {@code k} (0..255) puts the feet in block {@code (centerX, *, centerZ - 64 + k)}.
  * <p>
- * With {@code airplace} the platform's floor (any block: grass, glass, sea lantern...) is never touched: it lies at
- * {@code G-2}, the bot walks on it (feet at {@code G-1}), levels 0..3 are the four blocks above it, and a column nobody
- * built is empty (planner level -1). Without, the floor is the ground at {@code G} (level 1), dug into for level 0.
+ * The floor (ground, or a platform of any block: grass, glass, sea lantern...) is at {@code G}, level 1; the bot walks
+ * on it (feet at {@code G+1}). With {@code airplace} blocks are placed straight at their level, no supports; a floor of
+ * map color NONE (glass) shows nothing, so its untouched columns are empty (planner level -1).
  */
 public record Cell(int a, int b, int groundY, boolean airplace) {
 	public Cell(int a, int b, int groundY) {
@@ -27,10 +27,10 @@ public record Cell(int a, int b, int groundY, boolean airplace) {
 	public int level(int surfaceY) { return surfaceY - groundY + 1; }
 	/** The block holding the surface of pixel (px, py) at a level. */
 	public BlockPos surface(int px, int py, int level) { return new BlockPos(blockX(px), surfaceY(level), blockZ(py)); }
-	/** Feet block for standing row k (on the floor: feet at G+1, or at G-1 with airplace). */
-	public BlockPos standing(int k) { return new BlockPos(centerX(), airplace ? groundY - 1 : groundY + 1, blockZ(k)); }
-	/** The lowest level a column can have: -1 (empty, on the floor) with airplace, 1 (the ground) otherwise. */
-	public int floorLevel() { return airplace ? -1 : 1; }
+	/** Feet block for standing row k (on the floor, feet at G+1). */
+	public BlockPos standing(int k) { return new BlockPos(centerX(), groundY + 1, blockZ(k)); }
+	/** The level dead columns are mined down to: the floor. */
+	public int floorLevel() { return 1; }
 	/** True when the block column (x, z) is in the sampled area: map rows -1..127, columns 0..127. */
 	public boolean sampled(int x, int z) {
 		int px = pixelX(x), py = pixelY(z);

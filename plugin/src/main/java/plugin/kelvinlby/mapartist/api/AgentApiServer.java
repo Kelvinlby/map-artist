@@ -14,6 +14,7 @@ import plugin.kelvinlby.mapartist.BuildConstants;
 import plugin.kelvinlby.mapartist.MapArtistPlugin;
 import plugin.kelvinlby.mapartist.build.BuildTask;
 import plugin.kelvinlby.mapartist.build.TaskRunner;
+import plugin.kelvinlby.mapartist.build.io.MapView;
 import plugin.kelvinlby.mapartist.config.ConfigStore;
 import plugin.kelvinlby.mapartist.module.MapArtistModule;
 
@@ -22,6 +23,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Base64;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
@@ -78,6 +80,7 @@ public final class AgentApiServer {
         server.createContext("/v1/status", ex -> handle(ex, "GET", e -> sendJson(e, 200, status().toString())));
         server.createContext("/v1/settings", this::settings);
         server.createContext("/v1/task/release-control", ex -> handle(ex, "POST", this::releaseControl));
+        server.createContext("/v1/task/map", ex -> handle(ex, "GET", this::taskMap));
         server.createContext("/v1/task", this::task);
         server.createContext("/v1/events", ex -> handle(ex, "GET", this::events));
         server.createContext("/", ex -> handle(ex, null, e -> sendJson(e, 404, error("Not found"))));
@@ -155,6 +158,23 @@ public final class AgentApiServer {
             }
             sendJson(e, 200, GSON.toJson(runner.status()));
         });
+    }
+
+    /** The colors of the current task's map, as ZenithProxy's map cache holds them; 404 while there is none. */
+    private void taskMap(HttpExchange ex) throws IOException {
+        TaskRunner runner = tasks();
+        if (runner == null) { noRunner(ex); return; }
+        var status = runner.status();
+        Integer mapId = status == null ? null : status.mapId();
+        byte[] colors = mapId == null ? null : MapView.colors(mapId);
+        if (colors == null) {
+            sendJson(ex, 404, error("No map"));
+            return;
+        }
+        var obj = new JsonObject();
+        obj.addProperty("mapId", mapId);
+        obj.addProperty("colors", Base64.getEncoder().encodeToString(colors));
+        sendJson(ex, 200, obj.toString());
     }
 
     private void releaseControl(HttpExchange ex) throws IOException {

@@ -375,6 +375,8 @@ public final class ColumnEditor implements Activity {
 		}
 		// With airplace the block goes straight to its level; on the ground it is stacked one level at a time
 		BlockPos target = cell.surface(px, py, cell.airplace() ? h : s.level() + 1);
+		// level 0 sits under the floor block: a floor that shows nothing (glass, surface level -1) comes out first
+		if (cell.airplace() && h < 1 && !BlockPlacer.free(cell.surface(px, py, 1))) return new Op(true, cell.surface(px, py, 1), null);
 		if (!BlockPlacer.free(target)) return new Op(true, target, null); // A NONE block (glass, a torch...) in the way
 		String item;
 		if ((cell.airplace() || s.level() + 1 == h) && !any) {
