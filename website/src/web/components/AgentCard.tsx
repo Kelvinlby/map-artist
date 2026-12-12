@@ -244,34 +244,117 @@ function WorldView({ agent: a, colors, blueprint }: { agent: LiveAgent; colors: 
     g.fillText('map', X(-64) + 2, Z(64) + 11);
     g.fillText('yard', X(8), Z(74));
     g.fillText('lane', X(3), Z(186));
-    // the bot: its position relative to the cell when the agent reports it (every second), else, while holding, the
-    // lane at its standing row (older agents). The ring is the map's update disc, only while the map is held.
-    const task = a.status?.task;
-    const holding = task?.state === 'BUILD.HOLD' && task.holdRow >= 0;
-    const pos = a.status?.player?.platformPos;
-    let bot: [number, number] | null = null;
-    if (pos) bot = [X(pos.x), Z(pos.z)];
-    else if (holding) bot = [X(0) + S / 2, Z(-64 + task!.holdRow) + S / 2];
-    if (bot) {
-      const [bx, bz] = bot;
-      if (holding) {
+  }, [a, colors, blueprint, theme, accent, W, H, dpr, ref]);
+
+  return (
+    <div style={{ position: 'relative', width: W, height: H }}>
+      <canvas ref={ref} className="world-canvas" style={{ width: W, height: H }} />
+      <BotLayer agent={a} width={W} height={H} accent={accent} dark={theme === 'dark'} />
+    </div>
+  );
+}
+
+/** Screen position of a point relative to the cell's center (fractional blocks). */
+const SX = (x: number) => (x + 66 + PAD) * S;
+const SZ = (z: number) => (z + 66 + PAD) * S;
+
+/** A jump this far (blocks) between two samples is a teleport or respawn: the dot moves there at once. */
+const TELEPORT = 24;
+/** How long past the newest sample the dot keeps moving at the last speed before it waits (ms). */
+const EXTRAPOLATE_MAX_MS = 1500;
+/** Time constant (ms) of the easing that takes the dot onto the newest track instead of jumping. */
+const EASE_MS = 250;
+
+interface Sample { t: number; x: number; z: number }
+
+/**
+ * The bot's dot (and, while the map is held, its update ring) on a transparent canvas over the platform view, drawn
+ * every animation frame. Status arrives about once a second: between samples the dot keeps going at the speed of the
+ * last two samples (for at most EXTRAPOLATE_MAX_MS), and a new sample does not move it at once; it eases from where it
+ * is drawn onto the new track. Agents without platformPos: the dot on the lane at the held row, while holding.
+ */
+function BotLayer({ agent: a, width, height, accent, dark }: { agent: LiveAgent; width: number; height: number; accent: string; dark: boolean }) {
+  const { ref, dpr } = useCanvas(width, height);
+  const samples = useRef<{ prev: Sample | null; last: Sample | null }>({ prev: null, last: null });
+  const shown = useRef<{ x: number; z: number; t: number } | null>(null);
+  const task = a.status?.task;
+  const holding = task?.state === 'BUILD.HOLD' && task.holdRow >= 0;
+  const pos = a.status?.player?.platformPos ?? (holding ? { x: 0.5, z: -64 + task!.holdRow + 0.5 } : null);
+  const state = useRef({ holding, accent, dark, visible: pos !== null });
+  state.current = { holding, accent, dark, visible: pos !== null };
+
+  // a new sample with every status the agent sends (about once a second), moved or not: standing still is speed 0
+  const px = pos?.x;
+  const pz = pos?.z;
+  const seen = a.lastSeen;
+  useEffect(() => {
+    if (px === undefined || pz === undefined) {
+      samples.current = { prev: null, last: null };
+      shown.current = null;
+      return;
+    }
+    const s = samples.current;
+    const now = performance.now();
+    const next = { t: now, x: px, z: pz };
+    if (s.last && Math.hypot(px - s.last.x, pz - s.last.z) > TELEPORT) {
+      samples.current = { prev: null, last: next };
+      shown.current = { x: px, z: pz, t: now };
+    } else {
+      samples.current = { prev: s.last, last: next };
+    }
+  }, [px, pz, seen]);
+
+  useEffect(() => {
+    let frame = 0;
+    const draw = () => {
+      frame = requestAnimationFrame(draw);
+      const g = ref.current?.getContext('2d');
+      if (!g) return;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, width, height);
+      const { prev, last } = samples.current;
+      if (!state.current.visible || !last) return;
+      const now = performance.now();
+      // where the track says the bot is now: the last sample plus the last speed, for a while
+      let tx = last.x;
+      let tz = last.z;
+      if (prev && last.t > prev.t) {
+        const dt = last.t - prev.t;
+        const ahead = Math.min(now - last.t, EXTRAPOLATE_MAX_MS, dt);
+        tx += ((last.x - prev.x) / dt) * ahead;
+        tz += ((last.z - prev.z) / dt) * ahead;
+      }
+      // ease the drawn dot onto the track (no jump when a sample lands)
+      const cur = shown.current;
+      if (!cur) {
+        shown.current = { x: tx, z: tz, t: now };
+      } else {
+        const k = 1 - Math.exp(-(now - cur.t) / EASE_MS);
+        shown.current = { x: cur.x + (tx - cur.x) * k, z: cur.z + (tz - cur.z) * k, t: now };
+      }
+      const bx = SX(shown.current.x);
+      const bz = SZ(shown.current.z);
+      const st = state.current;
+      if (st.holding) {
         g.strokeStyle = '#378add';
         g.lineWidth = 1.5;
         g.beginPath();
         g.arc(bx, bz, 127 * S, 0, Math.PI * 2);
         g.stroke();
       }
-      g.fillStyle = accent;
-      g.strokeStyle = dark ? '#000' : '#fff';
+      g.fillStyle = st.accent;
+      g.strokeStyle = st.dark ? '#000' : '#fff';
       g.lineWidth = 2;
       g.beginPath();
       g.arc(bx, bz, 4.5, 0, Math.PI * 2);
       g.fill();
       g.stroke();
-    }
-  }, [a, colors, blueprint, theme, accent, W, H, dpr, ref]);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [ref, dpr, width, height]);
 
-  return <canvas ref={ref} className="world-canvas" style={{ width: W, height: H }} />;
+  return <canvas ref={ref} style={{ position: 'absolute', inset: 0, width, height, pointerEvents: 'none' }} />;
 }
 
 function MapView({ colors, blueprint }: { colors: Uint8Array | null; blueprint: Uint8Array | null }) {
