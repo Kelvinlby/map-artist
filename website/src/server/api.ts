@@ -9,7 +9,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { BLUEPRINT_BYTES, type AgentSettings } from '../shared/agent-protocol.ts';
-import { COLOR_BY_ID, isBuildablePixel, MAX_COLORS_PER_MAP } from '../shared/map-colors.ts';
+import { isBuildablePixel, MAX_COLORS_PER_MAP } from '../shared/map-colors.ts';
 import {
   LIMITS,
   type LiveAgent,
@@ -30,7 +30,7 @@ import { Auth, newWebauthnId, SESSION_MAX_MS, UserError, type Authenticated } fr
 import { checkPasswordPolicy, generatePassword, hashPassword } from './auth/password.ts';
 import { clientIp, fail, isObject, readJson, sameOrigin } from './http.ts';
 import type { LiveTracker } from './live.ts';
-import { colorsUsed } from './queue/agent-task.ts';
+import { colorsUsed, colorToken } from './queue/agent-task.ts';
 import type { Dispatcher } from './queue/dispatcher.ts';
 import type { Settings } from './settings.ts';
 import type { Store, UserRecord } from './store.ts';
@@ -579,7 +579,7 @@ interface ParsedProject {
   maps: { col: number; row: number; blueprint: Uint8Array; colors: number }[];
 }
 
-/** Validates a submitted project: every pixel a buildable color and shade, every color's block from the allowed list. */
+/** Validates a submitted project: every pixel a buildable color and shade; its palette is the colors' tokens. */
 export function parseProject(body: unknown): ParsedProject | string {
   if (!isObject(body)) return 'Expected a JSON object';
   const name = typeof body.name === 'string' ? body.name.replace(/[\u0000-\u001f\u007f]/g, '').trim() : '';
@@ -590,8 +590,6 @@ export function parseProject(body: unknown): ParsedProject | string {
   const w = gridW as number;
   const h = gridH as number;
   if (!Array.isArray(body.maps) || body.maps.length !== w * h) return `maps must hold ${w * h} blueprints`;
-  if (!isObject(body.palette)) return 'palette must be an object';
-  const palette = body.palette;
   const used = new Set<number>();
   const maps: ParsedProject['maps'] = [];
   for (let i = 0; i < body.maps.length; i++) {
@@ -605,14 +603,8 @@ export function parseProject(body: unknown): ParsedProject | string {
     colors.forEach((c) => used.add(c));
     maps.push({ col: i % w, row: Math.floor(i / w), blueprint: bytes, colors: colors.length });
   }
+  // colors only: each agent picks the blocks from what its restock chests hold (a palette in the body is ignored)
   const outPalette: Record<string, string> = {};
-  for (const c of [...used].sort((a, b) => a - b)) {
-    const item = palette[String(c)];
-    const color = COLOR_BY_ID.get(c)!;
-    if (typeof item !== 'string' || !item.startsWith('minecraft:') || !color.blocks.includes(item.slice('minecraft:'.length))) {
-      return `palette: color ${c} (${color.name}) needs one of its blocks`;
-    }
-    outPalette[String(c)] = item;
-  }
+  for (const c of [...used].sort((a, b) => a - b)) outPalette[String(c)] = colorToken(c);
   return { name, gridW: w, gridH: h, palette: outPalette, maps };
 }

@@ -1,6 +1,7 @@
 /**
- * Builds the BuildTask for one map. It holds only what to build (blueprint, palette) and policies: each agent builds on
- * the platform in its own config, so the website never knows or sends a coordinate.
+ * Builds the BuildTask for one map. It holds only what to build (blueprint, as color tokens) and policies: each agent
+ * builds on the platform in its own config and picks the block for each color from whatever its restock chests hold, so
+ * the website never knows or sends a coordinate or a block.
  */
 
 import type { BuildTask } from '../../shared/agent-protocol.ts';
@@ -13,20 +14,21 @@ export function colorsUsed(blueprint: Uint8Array): number[] {
   return [...seen].sort((a, b) => a - b);
 }
 
-/** The task for one map: the blueprint and the palette entries of the colors it uses. */
-export function buildTaskFor(taskId: string, blueprint: Uint8Array, palette: Record<string, string>): BuildTask {
+/** The color token of a map color: any block of that color will do. */
+export function colorToken(color: number): string {
+  return `color:${color}`;
+}
+
+/** The task for one map: the blueprint and a color token for every color it uses. */
+export function buildTaskFor(taskId: string, blueprint: Uint8Array): BuildTask {
   const colors = colorsUsed(blueprint);
   if (colors.length > MAX_COLORS_PER_MAP) throw new Error(`Map uses ${colors.length} colors; one yard holds ${MAX_COLORS_PER_MAP}`);
-  const taskPalette: Record<string, string> = {};
-  for (const c of colors) {
-    const item = palette[String(c)];
-    if (!item) throw new Error(`No block for color ${c}`);
-    taskPalette[String(c)] = item;
-  }
+  const palette: Record<string, string> = {};
+  for (const c of colors) palette[String(c)] = colorToken(c);
   return {
     taskId,
     blueprint: Buffer.from(blueprint).toString('base64'),
-    palette: taskPalette,
+    palette,
     // the agent builds every map on the same cell, so it must leave the cell flat for the next one
     settings: { cleanup: 'RECOVER' },
   };

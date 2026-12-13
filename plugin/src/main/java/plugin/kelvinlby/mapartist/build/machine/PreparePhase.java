@@ -7,6 +7,7 @@ import plugin.kelvinlby.mapartist.build.BuildTask;
 import plugin.kelvinlby.mapartist.build.Cell;
 import plugin.kelvinlby.mapartist.build.TaskRecord;
 import plugin.kelvinlby.mapartist.build.TaskRecord.State;
+import plugin.kelvinlby.mapartist.build.Yard;
 import plugin.kelvinlby.mapartist.build.control.ControlLock;
 import plugin.kelvinlby.mapartist.build.control.ModuleGuard;
 import plugin.kelvinlby.mapartist.build.io.Containers;
@@ -45,7 +46,8 @@ final class PreparePhase {
 				r.go(State.DUMP_INVENTORY);
 			}
 			case DUMP_INVENTORY -> kit(r, "dump", () -> r.services().dumpInventory(), State.EQUIP, true);
-			case EQUIP -> kit(r, "equip", () -> r.services().equip(), State.FETCH_MAP, false);
+			case EQUIP -> kit(r, "equip", () -> r.services().equip(), State.SURVEY, false);
+			case SURVEY -> survey(r);
 			case FETCH_MAP -> fetchMap(r);
 			case PLAN -> plan(r);
 			case CREATE_MAP -> createMap(r);
@@ -102,11 +104,7 @@ final class PreparePhase {
 		}
 		Integer fc = WorldView.mapColor(t.filler);
 		if (fc == null || fc == 0) p.add("filler " + t.filler + " has no map color");
-		Set<String> needChest = new LinkedHashSet<>(t.palette.values());
-		needChest.add(t.filler);
-		needChest.add(MAP);
-		needChest.add(GLASS_PANE);
-		for (String item : needChest) if (t.restockChests.get(item) == null) p.add("no restock chest for " + item);
+		if (t.chestSpots.isEmpty()) p.add("no restock chests configured");
 		if (t.dumpChest == null) p.add("dumpChest missing");
 		if (t.foodChest == null) p.add("foodChest missing");
 		if (t.productChest == null) p.add("productChest missing");
@@ -114,7 +112,7 @@ final class PreparePhase {
 		if (t.settings.shulkers != 0) p.add("settings.shulkers is not implemented: must be 0");
 		Cell cell = t.cell();
 		Map<String, BlockPos> stations = new LinkedHashMap<>();
-		t.restockChests.forEach((item, pos) -> stations.put("restock chest " + item, pos));
+		for (BlockPos pos : t.chestSpots) stations.put("restock chest at " + pos.toShortString(), pos);
 		stations.put("dumpChest", t.dumpChest);
 		stations.put("foodChest", t.foodChest);
 		stations.put("productChest", t.productChest);
@@ -188,6 +186,10 @@ final class PreparePhase {
 			return;
 		}
 		BlockPos chest = r.record.task.restockChests.get(MAP);
+		if (chest == null) {
+			r.pause("supply: " + MAP, MAP); // no chest holds one: the survey after the pause finds it in any of them
+			return;
+		}
 		Status s = r.drive("fetch-map", () -> Containers.take(chest, MAP::equals, slot -> 0, 1, Inventory.MAP));
 		if (s == Status.DONE) {
 			if (Game.emptyMaps(Inventory.MAP) > 0) r.go(State.PLAN);
@@ -199,19 +201,66 @@ final class PreparePhase {
 		}
 	}
 
-	/** PLAN: the planner, then the up-front stock check against the restock chests (peeks) and supply requests. */
+	/**
+	 * SURVEY: read every restock chest spot (the config's list; a spot that is loaded and holds no container is skipped),
+	 * then take each key (palette value, filler, map, glass pane) from the chest holding the most of it ({@link Yard#assign}).
+	 * Runs when a task starts and again on resuming from a supply pause, so the operator may put a block in any chest.
+	 */
+	private static void survey(Run r) {
+		BuildTask t = r.record.task;
+		switch (r.stage) {
+			case 0 -> {
+				r.transfers = new ArrayList<>();
+				for (BlockPos pos : t.chestSpots) {
+					String b = WorldView.block(pos);
+					if (b != null && !container(b)) continue;
+					r.transfers.add(new AbstractMap.SimpleEntry<>(pos, Map.of()));
+				}
+				r.transfers = new ArrayList<>(Game.tour(r.transfers));
+				r.transferIndex = 0;
+				r.record.chests.clear();
+				r.chestStock.clear();
+				r.stage = 1;
+			}
+			case 1 -> {
+				if (r.transferIndex >= r.transfers.size()) {
+					r.stage = 2;
+					return;
+				}
+				BlockPos chest = r.transfers.get(r.transferIndex).getKey();
+				Status s = r.drive("survey-" + r.transferIndex, () -> Containers.peek(chest));
+				if (s == Status.RUNNING) return;
+				if (s == Status.DONE) recordContents(r, chest, ((Containers.Result) r.finished).contents());
+				else LOG.info("MapArtist: restock chest spot {} not read: {}", chest.toShortString(), r.finished.failure());
+				r.transferIndex++;
+			}
+			default -> {
+				Set<String> keys = new LinkedHashSet<>(List.of(t.filler, MAP, GLASS_PANE));
+				keys.addAll(new java.util.TreeMap<>(t.palette).values());
+				t.restockChests = Yard.assign(keys, r.record.chests);
+				LOG.info("MapArtist: survey read {} restock chests; chests for {} of {} keys", r.record.chests.size(),
+					t.restockChests.size(), keys.size());
+				State next = r.record.afterSurvey != null ? r.record.afterSurvey : State.FETCH_MAP;
+				r.record.afterSurvey = null;
+				r.go(next);
+			}
+		}
+	}
+
+	/** A block a restock chest may be: a chest, trapped chest, barrel or shulker box. */
+	private static boolean container(String block) {
+		return block.endsWith("chest") || block.endsWith("barrel") || block.endsWith("shulker_box");
+	}
+
+	/** PLAN: the planner, then the up-front stock check against the restock chests (read at SURVEY) and supply requests. */
 	private static void plan(Run r) {
 		BuildPlanner planner = r.planner();
 		BuildTask t = r.record.task;
 		switch (r.stage) {
 			case 0 -> {
-				Set<BlockPos> chests = new LinkedHashSet<>();
-				for (String item : planner.peakStock().keySet()) if (t.restockChests.get(item) != null) chests.add(t.restockChests.get(item));
-				if (t.restockChests.get(t.filler) != null) chests.add(t.restockChests.get(t.filler));
-				chests.add(t.dumpChest);
+				// the restock chests were read at SURVEY: only the dump chest's tools and totems are left to count
 				r.transfers = new ArrayList<>();
-				for (BlockPos c : chests) r.transfers.add(new AbstractMap.SimpleEntry<>(c, Map.of()));
-				r.transfers = new ArrayList<>(Game.tour(r.transfers));
+				r.transfers.add(new AbstractMap.SimpleEntry<>(t.dumpChest, Map.of()));
 				r.transferIndex = 0;
 				r.stage = 1;
 			}
@@ -231,8 +280,8 @@ final class PreparePhase {
 				Map<String, Integer> shortfall = new LinkedHashMap<>();
 				Map<String, Integer> carried = Inventory.blocks();
 				for (Map.Entry<String, Integer> e : planner.peakStock().entrySet()) {
-					Integer inChest = r.chestStock.get(e.getKey());
-					if (inChest == null) continue;
+					// a key no chest holds counts as none in stock: the operator may put it into any restock chest
+					int inChest = r.chestStock.getOrDefault(e.getKey(), 0);
 					int have = inChest + carried.getOrDefault(e.getKey(), 0);
 					if (have < e.getValue()) shortfall.put(e.getKey(), e.getValue() - have + 32);
 				}
@@ -248,13 +297,19 @@ final class PreparePhase {
 		}
 	}
 
-	/** Contents of a chest just read: the restock items it holds go into chestStock; the dump chest's tools and totems are counted. */
+	/**
+	 * Contents of a chest just read: a restock chest's are kept (TaskRecord.chests) and chestStock is the sum of every
+	 * restock chest's, by key; the dump chest's tools and totems are counted.
+	 */
 	static void recordContents(Run r, BlockPos chest, Map<String, Integer> contents) {
 		if (contents == null) return;
 		BuildTask t = r.record.task;
-		t.restockChests.forEach((item, pos) -> {
-			if (pos.equals(chest)) r.chestStock.put(item, contents.getOrDefault(item, 0));
-		});
+		if (t.chestSpots.contains(chest)) {
+			r.record.chests.removeIf(c -> c.pos.equals(chest));
+			r.record.chests.add(new TaskRecord.ChestRead(chest, contents));
+			r.chestStock.clear();
+			for (TaskRecord.ChestRead c : r.record.chests) c.items.forEach((k, n) -> r.chestStock.merge(k, n, Integer::sum));
+		}
 		if (chest.equals(t.dumpChest)) {
 			r.dumpTotems = contents.getOrDefault(TOTEM, 0);
 			int picks = 0;

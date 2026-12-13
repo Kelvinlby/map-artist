@@ -6,6 +6,7 @@ const PHASES: Record<string, [string, string]> = {
   'PREPARE.GUARD_MODULES': ['Guarding modules', 'Modules that would fight the build (AntiAFK and friends) are paused for the task.'],
   'PREPARE.DUMP_INVENTORY': ['Emptying the inventory', 'The bot stores its own items in the dump chest to free every slot for the build.'],
   'PREPARE.EQUIP': ['Equipping the kit', 'Pickaxe, shovel and axe in the hotbar, food, and room for blocks.'],
+  'PREPARE.SURVEY': ['Reading the chests', 'The bot opens every restock chest to see which blocks it holds for each color.'],
   'PREPARE.FETCH_MAP': ['Fetching a map', 'An empty map comes from its restock chest.'],
   'PREPARE.PLAN': ['Planning trips', 'The planner cuts the map into bands and loads so each trip carries what it needs.'],
   'PREPARE.CREATE_MAP': ['Creating the map', 'The empty map is used over the cell so it is bound to exactly this 128 × 128 area.'],

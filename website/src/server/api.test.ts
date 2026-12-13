@@ -20,7 +20,7 @@ after(() => app.close());
 /** A project body: n maps of one color (SNOW, NORMAL shade). */
 function project(name = 'art', maps = 1, pixel = 8 * 4 + 1) {
   const map = Buffer.alloc(BLUEPRINT_BYTES, pixel).toString('base64');
-  return { name, gridW: maps, gridH: 1, palette: { '8': 'minecraft:white_concrete' }, maps: Array(maps).fill(map) };
+  return { name, gridW: maps, gridH: 1, maps: Array(maps).fill(map) };
 }
 
 test('wrong passwords and unknown users get the same answer', async () => {
@@ -104,18 +104,23 @@ test('admins reorder the queue', async () => {
   assert.deepEqual(q.projects.filter((p) => ids.includes(p.id)).map((p) => p.place), [1, 2, 3]);
 });
 
-test('projects are validated pixel by pixel and block by block', async () => {
+test('projects are validated pixel by pixel and keep colors only', async () => {
   const c = app.client();
   await c.login('alice', PW);
   assert.equal((await c.call('POST', '/projects', project('water', 1, 12 * 4 + 1))).status, 400); // WATER has no block
   assert.equal((await c.call('POST', '/projects', project('lowest', 1, 8 * 4 + 3))).status, 400); // LOWEST shade cannot be built
-  assert.equal((await c.call('POST', '/projects', { ...project(), palette: { '8': 'minecraft:command_block' } })).status, 400);
+  // a palette in the body is ignored: a project holds color tokens, the agents pick the blocks from their chests
+  const tokened = await c.call('POST', '/projects', { ...project('tokens'), palette: { '8': 'minecraft:command_block' } });
+  assert.equal(tokened.status, 201);
+  const { id } = (await tokened.json()) as { id: number };
+  const queue = (await (await c.call('GET', '/queue')).json()) as { projects: { id: number; palette: Record<string, string> }[] };
+  assert.deepEqual(queue.projects.find((p) => p.id === id)?.palette, { '8': 'color:8' });
   assert.equal((await c.call('POST', '/projects', { ...project(), gridW: 2 })).status, 400);
   // too many colors for one yard
   const busy = Buffer.alloc(BLUEPRINT_BYTES);
   const colors = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39];
   for (let i = 0; i < BLUEPRINT_BYTES; i++) busy[i] = colors[i % colors.length]! * 4;
-  assert.equal((await c.call('POST', '/projects', { name: 'busy', gridW: 1, gridH: 1, palette: {}, maps: [busy.toString('base64')] })).status, 400);
+  assert.equal((await c.call('POST', '/projects', { name: 'busy', gridW: 1, gridH: 1, maps: [busy.toString('base64')] })).status, 400);
 });
 
 test('role and status changes end the user\'s sessions; the last admin stays', async () => {

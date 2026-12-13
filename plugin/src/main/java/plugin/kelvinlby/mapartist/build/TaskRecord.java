@@ -48,6 +48,25 @@ public class TaskRecord {
 	 * there at FETCH_MAP instead of an empty map.
 	 */
 	public boolean mapHandedOver;
+	/** Where PREPARE.SURVEY goes when done: FETCH_MAP when preparing, the resumed state after a supply pause. */
+	public State afterSurvey;
+	/**
+	 * The restock chests' contents by key as last read (at SURVEY, then at every chest op), so a key whose chest runs
+	 * dry is taken from another chest holding it. Positions only the agent knows; never reported.
+	 */
+	public List<ChestRead> chests = new ArrayList<>();
+
+	public static class ChestRead {
+		public BlockPos pos;
+		public java.util.Map<String, Integer> items = new java.util.LinkedHashMap<>();
+
+		public ChestRead() {}
+
+		public ChestRead(BlockPos pos, java.util.Map<String, Integer> items) {
+			this.pos = pos;
+			this.items = new java.util.LinkedHashMap<>(items);
+		}
+	}
 	/**
 	 * Columns (MapGeometry keys, as a bit set) last seen standing above the floor, or never seen at all: dead ones among
 	 * them are mined back even where the world view cannot see them when a trip is planned. Null (an older record) =
@@ -88,7 +107,7 @@ public class TaskRecord {
 	}
 
 	public enum State {
-		VALIDATE, LOCK_CONTROL, GUARD_MODULES, DUMP_INVENTORY, EQUIP, FETCH_MAP, PLAN, CREATE_MAP,
+		VALIDATE, LOCK_CONTROL, GUARD_MODULES, DUMP_INVENTORY, EQUIP, SURVEY, FETCH_MAP, PLAN, CREATE_MAP,
 		NEXT_TRIP, SERVICE_STOP, RESTOCK, TO_BAND, EDIT, COLLECT, AUDIT, TO_LANE, HOLD, VERIFY,
 		FINAL_VERIFY, LOCK_MAP, DELIVER, CLEANUP, RESTORE, HANDOVER, DONE, FAILED, CANCELLED, PAUSED;
 

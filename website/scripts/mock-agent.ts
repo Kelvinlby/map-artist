@@ -196,6 +196,7 @@ function position(task: MockTask): [number, number] {
     case 'PREPARE.DUMP_INVENTORY':
       return lerp(safe, [cx - 1.5, cz + 66.5]);
     case 'PREPARE.EQUIP':
+    case 'PREPARE.SURVEY':
     case 'PREPARE.FETCH_MAP':
       return [cx - 1.5, cz + 68.5];
     case 'LOCK_MAP':
@@ -259,7 +260,7 @@ function emit(kind: TaskEvent['kind'], reason: string | null, detail: unknown = 
 function* run(t: MockTask): Generator<void, void, void> {
   const s = t.status;
   for (const state of ['VALIDATE', 'PREPARE.LOCK_CONTROL', 'PREPARE.GUARD_MODULES', 'PREPARE.DUMP_INVENTORY',
-    'PREPARE.EQUIP', 'PREPARE.FETCH_MAP', 'PREPARE.PLAN']) {
+    'PREPARE.EQUIP', 'PREPARE.SURVEY', 'PREPARE.FETCH_MAP', 'PREPARE.PLAN']) {
     s.state = state;
     yield;
   }

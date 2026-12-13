@@ -31,7 +31,8 @@ export function validateBuildTask(body: unknown): BuildTask | string {
   if (!isObject(t.palette) || Object.keys(t.palette).length === 0) return 'palette must be a non-empty object';
   for (const [color, item] of Object.entries(t.palette)) {
     if (!/^\d+$/.test(color) || Number(color) < 1 || Number(color) > 63) return `palette: bad color id "${color}"`;
-    if (typeof item !== 'string' || !item) return `palette.${color} must be an item id`;
+    if (typeof item !== 'string' || !item) return `palette.${color} must be an item id or a color token`;
+    if (item.startsWith('color:') && item !== `color:${color}`) return `palette.${color}: the token must be color:${color}`;
   }
 
   if (t.settings !== undefined) {

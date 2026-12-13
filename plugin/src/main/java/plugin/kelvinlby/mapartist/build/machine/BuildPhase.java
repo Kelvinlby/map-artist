@@ -9,6 +9,7 @@ import plugin.kelvinlby.mapartist.build.BuildTask;
 import plugin.kelvinlby.mapartist.build.Cell;
 import plugin.kelvinlby.mapartist.build.TaskRecord;
 import plugin.kelvinlby.mapartist.build.TaskRecord.State;
+import plugin.kelvinlby.mapartist.build.Yard;
 import plugin.kelvinlby.mapartist.build.edit.Audit;
 import plugin.kelvinlby.mapartist.build.edit.Collector;
 import plugin.kelvinlby.mapartist.build.edit.ColumnEditor;
@@ -345,10 +346,16 @@ final class BuildPhase {
 					int need = e.getValue();
 					if (need <= 0) continue;
 					BlockPos chest = t.restockChests.get(e.getKey());
+					if (chest == null) chest = Yard.another(e.getKey(), null, r.record.chests);
 					if (chest == null) {
-						r.warn("no restock chest for a needed item", Map.of("item", e.getKey()));
+						if (r.load.withdraw().getOrDefault(e.getKey(), 0) > 0 || r.extraWithdraw.containsKey(e.getKey())) {
+							// no chest holds it: wait for supply (the survey after the pause finds it in any restock chest)
+							r.pause("supply: " + e.getKey(), e.getKey());
+							return;
+						}
 						continue;
 					}
+					t.restockChests.put(e.getKey(), chest);
 					byChest.computeIfAbsent(chest, c -> new LinkedHashMap<>()).put(e.getKey(), need);
 				}
 				r.transfers = new ArrayList<>(Game.tour(byChest.entrySet()));
@@ -369,6 +376,15 @@ final class BuildPhase {
 				if (a instanceof Containers.Result res) PreparePhase.recordContents(r, tr.getKey(), res.contents());
 				if (s == Status.FAILED) {
 					String missing = a.missingItem();
+					BlockPos other = missing == null ? null : Yard.another(missing, tr.getKey(), r.record.chests);
+					if (other != null) {
+						// that chest ran dry; another one held it when last read: take it from there
+						LOG.info("MapArtist: {} ran out in its chest; taking it from another restock chest", missing);
+						t.restockChests.put(missing, other);
+						r.save();
+						r.stage = 2;
+						return;
+					}
 					if (missing != null && (r.load.withdraw().getOrDefault(missing, 0) > 0 || r.extraWithdraw.containsKey(missing))) {
 						// this load needs it (§6.2 restock chest empty): wait for supply
 						r.pause("supply: " + missing, missing);
@@ -389,8 +405,7 @@ final class BuildPhase {
 				Map<String, Integer> soon = r.planner().demand(r.record.tripIndex, LOOK_AHEAD);
 				Map<String, Integer> shortfall = new LinkedHashMap<>();
 				for (Map.Entry<String, Integer> e : soon.entrySet()) {
-					Integer inChest = r.chestStock.get(e.getKey());
-					if (inChest == null) continue; // unknown stock: no request on a guess
+					int inChest = r.chestStock.getOrDefault(e.getKey(), 0); // every restock chest was read at SURVEY
 					int have = inChest + Inventory.count(e.getKey());
 					if (have < e.getValue()) shortfall.put(e.getKey(), e.getValue() - have + BuildPlanner.STACK);
 				}

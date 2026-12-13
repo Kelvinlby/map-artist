@@ -52,7 +52,7 @@ The lane runs north-south through the middle of the yard. The bot walks on the l
 | food chest `F` | `(cx-2, G+1, cz+68)` | one food type, high saturation (golden carrots) |
 | product chest `P` | `(cx-2, G+1, cz+70)` | locked maps go here; empty it often (it fills at 27 maps) |
 | cartography table `T` | `(cx-2, G+1, cz+72)` | fixed; the only vanilla way to lock a map |
-| restock chests `R0..R19` | `(cx+2, G+1, cz+66+2i)` | one single chest per item, every other block so neighbors never merge into double chests. Order: filler, `minecraft:map`, `minecraft:glass_pane`, then the palette by color id |
+| restock chests `R0..R19` | `(cx+2, G+1, cz+66+2i)` | the default chest grid (four columns, R0..R79), every other block so neighbors never merge into double chests; or any chests the config lists (`platform.restockChests`). Nothing ties a chest to an item: the agent reads them all at a task's start and takes each color, the filler, maps and glass panes from wherever they are |
 | overflow `R20..R39` | `(cx+5, G+1, cz+66+2i)` | for palettes over 17 colors; opened from the aisle `cx+4`, kept clear |
 | xp bath `X` | feet in `(cx-3, G+1, cz+76)` | §3 |
 | spawn point | `(cx-2, G+1, cz+80)` | a bed or `/spawnpoint`; within 50 blocks of the dump chest (§1), so a death never strands the map |

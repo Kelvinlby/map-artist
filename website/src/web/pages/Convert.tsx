@@ -155,10 +155,8 @@ export function ConvertPage({ onSubmitted }: { onSubmitted: () => void }) {
     if (!result) return;
     setSubmitting(true);
     try {
-      const palette: Record<string, string> = {};
-      // only colors matter; the server API still takes a palette, so send each color's default block
-      for (const id of totals.keys()) palette[String(id)] = `minecraft:${COLOR_BY_ID.get(id)!.blocks[0]}`;
-      await api.addProject({ name: name.trim() || 'Untitled', gridW: result.gridW, gridH: result.gridH, palette, maps: result.maps.map(toBase64) });
+      // only colors: each agent takes the blocks for them from whatever its restock chests hold
+      await api.addProject({ name: name.trim() || 'Untitled', gridW: result.gridW, gridH: result.gridH, maps: result.maps.map(toBase64) });
       toast('Added to the queue');
       onSubmitted();
     } catch (e) {

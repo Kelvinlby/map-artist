@@ -53,8 +53,14 @@ public class MapArtistConfig {
          * as the bath of doc/platform.md §3 does.
          */
         public boolean xpLeverInverted = false;
-        /** Filler item for supports and references; restock chest R0 holds it. */
+        /** Filler item for supports and references; it sits in one of the restock chests, like every block. */
         public String filler = "minecraft:resin_block";
+        /**
+         * The restock chests, each {@code [x, y, z]}: the agent reads them all when a task starts (and after a supply
+         * pause) and takes each color, the filler, maps and glass panes from whichever chest holds them. Empty: the
+         * chest grid of doc/platform.md §2 ({@code Yard.GRID_CHESTS} spots, those without a chest skipped).
+         */
+        public java.util.List<int[]> restockChests = new java.util.ArrayList<>();
     }
 
     /**

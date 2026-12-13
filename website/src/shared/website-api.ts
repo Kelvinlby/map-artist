@@ -190,6 +190,7 @@ export interface ProjectView {
   mine: boolean;
   gridW: number;
   gridH: number;
+  /** Color id -> its color token ("color:<id>"), for every color the maps use. */
   palette: Record<string, string>;
   createdAt: number;
   /** 1-based place in the queue among projects with work left; null when finished. */
@@ -209,8 +210,6 @@ export interface NewProject {
   name: string;
   gridW: number;
   gridH: number;
-  /** Color id -> block item id (minecraft:...), for every color the maps use. */
-  palette: Record<string, string>;
   /** Row-major (row 0 first), gridW * gridH entries: base64 of 16384 blueprint bytes each. */
   maps: string[];
 }

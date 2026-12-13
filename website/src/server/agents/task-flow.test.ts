@@ -93,7 +93,7 @@ test('rejects a bad task and unknown agents', async () => {
 test('the dispatcher sends queued maps to an idle agent with a platform and follows them to done', async () => {
   assert.equal(hub.get(agentId)?.status?.platform, true);
   const map = Buffer.alloc(16384, 28 * 4 + 2).toString('base64');
-  const created = await call('POST', '/projects', { name: 'red', gridW: 2, gridH: 1, palette: { '28': 'minecraft:red_concrete' }, maps: [map, map] });
+  const created = await call('POST', '/projects', { name: 'red', gridW: 2, gridH: 1, maps: [map, map] });
   assert.equal(created.status, 201);
   assert.equal((await call('PUT', '/queue/dispatching', { enabled: true })).status, 204);
   app.dispatcher.start();

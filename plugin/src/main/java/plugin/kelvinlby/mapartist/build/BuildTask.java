@@ -16,12 +16,20 @@ public class BuildTask {
 	public String taskId = "";
 	/** 16384 bytes, base64: {@code colorId * 4 + shade} (0 LOW, 1 NORMAL, 2 HIGH), indexed {@code x + 128 * y}. */
 	public String blueprint = "";
-	/** Map color id -> block item id ({@code minecraft:red_concrete}) that gives that color. */
+	/**
+	 * Map color id -> {@code color:N} (any block of that color, the usual case) or one block item id that gives the color
+	 * ({@code minecraft:red_concrete}). An empty palette in a request means a token for every color the blueprint uses.
+	 */
 	public Map<Integer, String> palette = new LinkedHashMap<>();
 	public Platform platform = new Platform();
-	/** Item id -> the one chest holding it: every palette item, the filler item, {@code minecraft:map}, {@code minecraft:glass_pane}. */
+	/** Where the restock chests are (the agent's config); what each holds is read at PREPARE.SURVEY. */
+	public java.util.List<BlockPos> chestSpots = new java.util.ArrayList<>();
+	/**
+	 * Key (a palette value, the filler, {@code minecraft:map}, {@code minecraft:glass_pane}) -> the chest it is taken from
+	 * and put back into, chosen at PREPARE.SURVEY from what the chests hold. A key no chest holds may have an empty chest.
+	 */
 	public Map<String, BlockPos> restockChests = new LinkedHashMap<>();
-	/** Item id used as filler (supports and references; any non-NONE block). Must have a restock chest. */
+	/** Item id used as filler (supports and references; any non-NONE block). */
 	public String filler = "minecraft:resin_block";
 	/** The bot's original items go here; tools and totems come from here. */
 	public BlockPos dumpChest;

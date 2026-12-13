@@ -34,11 +34,11 @@ class YardTest {
 		assertEquals(new BlockPos(254, -60, -48), t.spawnPoint);
 		assertNull(t.xpBath);
 		assertFalse(t.settings.airplace);
-		// filler, map, pane, then the palette by color id: R0..R4
-		assertEquals(List.of("minecraft:resin_block", "minecraft:map", "minecraft:glass_pane", "minecraft:red_concrete", "minecraft:black_concrete"),
-			List.copyOf(t.restockChests.keySet()));
-		assertEquals(new BlockPos(258, -60, -62), t.restockChests.get("minecraft:resin_block"));
-		assertEquals(new BlockPos(258, -60, -54), t.restockChests.get("minecraft:black_concrete"));
+		// which chest holds what is read at SURVEY: no list in the config means the doc's grid of spots
+		assertTrue(t.restockChests.isEmpty());
+		assertEquals(Yard.GRID_CHESTS, t.chestSpots.size());
+		assertEquals(new BlockPos(258, -60, -62), t.chestSpots.get(0));
+		assertEquals(new BlockPos(258, -60, -54), t.chestSpots.get(4));
 	}
 
 	@Test
@@ -49,13 +49,38 @@ class YardTest {
 		assertEquals(new BlockPos(261, -60, -62), Yard.restockChest(p, 20));
 		assertEquals(new BlockPos(264, -60, -60), Yard.restockChest(p, 41));
 		BuildTask t = new BuildTask();
-		t.palette = Map.of(28, "minecraft:resin_block"); // same item as the filler: one chest
+		t.palette = Map.of(28, "color:28");
 		t.restockChests = Map.of("minecraft:dirt", new BlockPos(0, 0, 0)); // whatever a request carried is replaced
 		Yard.apply(t, p);
-		assertEquals(3, t.restockChests.size());
+		assertTrue(t.restockChests.isEmpty());
 		assertEquals(new BlockPos(253, -60, -52), t.xpBath);
 		assertTrue(t.settings.airplace);
 		assertTrue(t.cell().airplace());
+	}
+
+	@Test
+	void configuredChestListReplacesTheGrid() {
+		var p = platform();
+		p.restockChests = new java.util.ArrayList<>(List.of(new int[] {1, 2, 3}, new int[] {4, 5, 6}, new int[] {1, 2, 3}, new int[] {7}));
+		assertEquals(List.of(new BlockPos(1, 2, 3), new BlockPos(4, 5, 6)), Yard.chestSpots(p));
+	}
+
+	@Test
+	void assignTakesEachKeyFromTheChestHoldingMostOfIt() {
+		BlockPos a = new BlockPos(0, 0, 0), b = new BlockPos(0, 0, 2), c = new BlockPos(0, 0, 4), d = new BlockPos(0, 0, 6);
+		List<TaskRecord.ChestRead> chests = List.of(
+			new TaskRecord.ChestRead(a, Map.of("color:28", 64, "minecraft:resin_block", 640)),
+			new TaskRecord.ChestRead(b, Map.of("color:28", 1728)),
+			new TaskRecord.ChestRead(c, Map.of()),
+			new TaskRecord.ChestRead(d, Map.of("minecraft:map", 3)));
+		Map<String, BlockPos> got = Yard.assign(List.of("minecraft:resin_block", "minecraft:map", "minecraft:glass_pane", "color:28", "color:29"), chests);
+		assertEquals(a, got.get("minecraft:resin_block"));
+		assertEquals(d, got.get("minecraft:map"));
+		assertEquals(b, got.get("color:28"));
+		assertEquals(c, got.get("minecraft:glass_pane")); // held nowhere: the one empty chest, first come
+		assertNull(got.get("color:29")); // no empty chest left
+		assertEquals(a, Yard.another("color:28", b, chests));
+		assertNull(Yard.another("color:29", null, chests));
 	}
 
 	@Test

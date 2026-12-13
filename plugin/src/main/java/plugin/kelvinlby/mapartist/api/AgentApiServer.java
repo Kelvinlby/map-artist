@@ -253,8 +253,14 @@ public final class AgentApiServer {
         if (task == null) throw new IllegalArgumentException("Empty body");
         if (task.taskId == null || task.taskId.isBlank()) throw new IllegalArgumentException("taskId is required");
         if (task.blueprint == null) throw new IllegalArgumentException("blueprint is required");
-        task.blueprintBytes(); // throws IllegalArgumentException on bad base64 or length
-        if (task.palette == null || task.palette.isEmpty()) throw new IllegalArgumentException("palette is required");
+        byte[] bp = task.blueprintBytes(); // throws IllegalArgumentException on bad base64 or length
+        if (task.palette == null) task.palette = new java.util.LinkedHashMap<>();
+        if (task.palette.isEmpty()) {
+            // no palette: every color the blueprint uses is a token, any block of that color (VALIDATE rejects color 0)
+            java.util.TreeSet<Integer> colors = new java.util.TreeSet<>();
+            for (byte b : bp) if ((b & 0xff) >> 2 != 0) colors.add((b & 0xff) >> 2);
+            for (int c : colors) task.palette.put(c, plugin.kelvinlby.mapartist.build.io.Items.COLOR + c);
+        }
         var s = task.settings;
         if (s == null) throw new IllegalArgumentException("settings must be an object (omit it for defaults)");
         if (s.recycle == null || s.onDefect == null || s.onMapLost == null || s.onPlayerAttack == null

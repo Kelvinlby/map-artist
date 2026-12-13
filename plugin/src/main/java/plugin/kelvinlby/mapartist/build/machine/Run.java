@@ -173,6 +173,12 @@ final class Run {
 		if (record.task != null && record.task.palette != null)
 			plugin.kelvinlby.mapartist.build.io.Items.colorKeyed(record.task.palette.values(),
 				java.util.List.of(record.task.filler == null ? "minecraft:resin_block" : record.task.filler, BuildPlanner.DIRT));
+		// a task saved before chest spots existed: take them from the config (its old chests were tied to palette order)
+		if (record.task != null && (record.task.chestSpots == null || record.task.chestSpots.isEmpty()))
+			record.task.chestSpots = plugin.kelvinlby.mapartist.build.Yard.chestSpots(MapArtistPlugin.CONFIG.get().platform);
+		// stock as last read (a restart keeps it: the chests are read again only at SURVEY)
+		if (record.chests != null)
+			for (plugin.kelvinlby.mapartist.build.TaskRecord.ChestRead c : record.chests) c.items.forEach((k, n) -> chestStock.merge(k, n, Integer::sum));
 	}
 
 	// context and parts (created on first use: the parts may not be available yet)

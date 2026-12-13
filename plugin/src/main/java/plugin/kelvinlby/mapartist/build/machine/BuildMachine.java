@@ -196,8 +196,8 @@ public final class BuildMachine implements TaskRunner {
 	public synchronized void start(BuildTask task) {
 		if (task == null) throw new IllegalArgumentException("no task");
 		if (task.taskId == null || task.taskId.isBlank()) throw new IllegalArgumentException("taskId missing");
-		if (task.palette == null || task.platform == null || task.restockChests == null)
-			throw new IllegalArgumentException("palette, platform and restockChests are required");
+		if (task.palette == null || task.platform == null || task.restockChests == null || task.chestSpots == null)
+			throw new IllegalArgumentException("palette, platform and chest spots are required");
 		task.blueprintBytes(); // IllegalArgumentException when malformed
 		if (task.settings == null) task.settings = new BuildSettings();
 		if (task.filler == null) throw new IllegalArgumentException("filler missing");
@@ -431,7 +431,7 @@ public final class BuildMachine implements TaskRunner {
 
 	private static void dispatch(Run r) {
 		switch (r.record.state) {
-			case VALIDATE, LOCK_CONTROL, GUARD_MODULES, DUMP_INVENTORY, EQUIP, FETCH_MAP, PLAN, CREATE_MAP -> PreparePhase.tick(r);
+			case VALIDATE, LOCK_CONTROL, GUARD_MODULES, DUMP_INVENTORY, EQUIP, SURVEY, FETCH_MAP, PLAN, CREATE_MAP -> PreparePhase.tick(r);
 			case NEXT_TRIP, SERVICE_STOP, RESTOCK, TO_BAND, EDIT, COLLECT, AUDIT, TO_LANE -> BuildPhase.tick(r);
 			case HOLD -> HoldStep.tick(r);
 			case VERIFY -> VerifyStep.tick(r);

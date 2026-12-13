@@ -174,6 +174,11 @@ final class Resume {
 	}
 
 	private static void done(Run r, State target) {
+		if (r.record.pausedItem != null && target.ordinal() > State.SURVEY.ordinal() && target.ordinal() < State.RESTORE.ordinal()) {
+			// a supply pause: the operator may have put the item into any restock chest, so read them all again first
+			r.record.afterSurvey = target;
+			target = State.SURVEY;
+		}
 		r.machine.resumed(r, target);
 	}
 }

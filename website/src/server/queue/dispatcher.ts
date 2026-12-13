@@ -210,7 +210,7 @@ export class Dispatcher {
       const agentTaskId = `ma-t${next.id}-a${attempt}`;
       let task;
       try {
-        task = buildTaskFor(agentTaskId, blueprint, project.palette);
+        task = buildTaskFor(agentTaskId, blueprint);
       } catch (e) {
         this.store.updateTask(next.id, { state: 'failed', error: String(e instanceof Error ? e.message : e), finishedAt: Date.now() });
         changed = true;

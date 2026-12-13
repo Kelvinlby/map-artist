@@ -166,7 +166,7 @@ export interface BuildTask {
   taskId: string;
   /** Base64 of 16384 bytes, colorId * 4 + shade (0 LOW, 1 NORMAL, 2 HIGH), indexed x + 128 * y. */
   blueprint: string;
-  /** Map color id -> block item id, or "color:<id>" for any block of that map color. */
+  /** Map color id -> "color:<id>" (any block of that map color; what the website sends) or one block item id. */
   palette: Record<string, string>;
   settings?: Partial<BuildSettings>;
 }

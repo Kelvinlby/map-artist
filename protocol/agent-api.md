@@ -34,7 +34,8 @@ view (`player.platformPos`), so the platform's place in the world stays unknown.
 `plugins/map-artist/config.json` on the agent holds, next to `api`:
 
 ```json
-"platform": {"configured": true, "a": 2, "b": -1, "groundY": -61, "airplace": false, "xpBath": true, "xpLeverInverted": false, "filler": "minecraft:resin_block"}
+"platform": {"configured": true, "a": 2, "b": -1, "groundY": -61, "airplace": false, "xpBath": true, "xpLeverInverted": false, "filler": "minecraft:resin_block",
+             "restockChests": [[258, -60, 66], [258, -60, 68], [258, -60, 70]]}
 ```
 
 | field | meaning |
@@ -44,9 +45,10 @@ view (`player.platformPos`), so the platform's place in the world stays unknown.
 | `groundY` | Y of the floor block: the ground, or a platform of any block (glass, sea lantern...). The build uses `groundY−1 .. groundY+2`, digging into the floor; with `airplace`, the four blocks above it, the floor untouched. Stations stand on `groundY+1` |
 | `airplace` | airplace every block (the server must allow placing against air): no supports, nothing dug; a falling block (sand, gravel, concrete powder) over air gets one filler block under it first |
 | `xpBath` | the xp bath of doc/platform.md §3 is built; without it no tool is mended |
-| `filler` | item used for supports and references (restock chest R0) |
+| `filler` | item used for supports and references; it sits in one of the restock chests like every block |
+| `restockChests` | the restock chests as `[x, y, z]`, in any order; empty (the default): the grid of doc/platform.md §2, `(128a+2+3·⌊i/20⌋, groundY+1, 128b+66+2·(i mod 20))` for `i < 80`, spots without a chest skipped |
 
-From it the agent places every station of doc/platform.md §2: restock chests R0.. at `(128a+2+3·⌊i/20⌋, groundY+1, 128b+66+2·(i mod 20))`, holding the filler, `minecraft:map`, `minecraft:glass_pane`, then each distinct palette value by color id (a palette value of `"color:<id>"` makes its chest take any block of that color); dump, food and product chests and the cartography table at `x = 128a−2`, `z = 128b+66, 68, 70, 72`; the xp bath feet at `(128a−3, groundY+1, 128b+76)`; the spawn point at `(128a−2, groundY+1, 128b+80)`. Edit the file only while ZenithProxy is stopped (it saves the config at shutdown); the operator keeps the platforms of different agents apart (doc/platform.md §4), since the website cannot see them.
+What each restock chest holds is not configured anywhere: when a task starts (`PREPARE.SURVEY`), and again when it resumes from a supply pause, the agent reads every listed chest and takes each palette value (usually a color token: any block of that color), the filler, `minecraft:map` and `minecraft:glass_pane` from the chest holding the most of it; when that chest runs dry it moves on to another one holding it. A value no chest holds gets an empty chest (where the blocks it mines back go) and a supply request; the operator may stock it in any listed chest, mixing blocks of one color freely. From the platform the agent also places the other stations of doc/platform.md §2: dump, food and product chests and the cartography table at `x = 128a−2`, `z = 128b+66, 68, 70, 72`; the xp bath feet at `(128a−3, groundY+1, 128b+76)`; the spawn point at `(128a−2, groundY+1, 128b+80)`. Edit the file only while ZenithProxy is stopped (it saves the config at shutdown); the operator keeps the platforms of different agents apart (doc/platform.md §4), since the website cannot see them.
 
 ## The block engines (agent config only)
 
@@ -138,7 +140,7 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
 {
   "taskId": "proj3-map7",
   "blueprint": "<base64 of 16384 bytes>",
-  "palette": {"28": "minecraft:red_concrete", "29": "minecraft:black_concrete"},
+  "palette": {"28": "color:28", "29": "color:29"},
   "settings": {"holdTicks": 20, "recycle": "ALL", "cleanup": "RECOVER"}
 }
 ```
@@ -149,7 +151,7 @@ The agent builds it on its configured platform (above), with its configured bloc
 |---|---|---|
 | `taskId` | string, required | the website's id for the task; echoed as `status.task.id` and in every `task` event |
 | `blueprint` | string, required | base64 of exactly 16384 bytes, one per map pixel, indexed `x + 128·y`; each byte is `colorId·4 + shade` (shade 0 LOW, 1 NORMAL, 2 HIGH) |
-| `palette` | object, required | map color id (decimal string key) → block item id that gives that color, or `"color:<id>"` for **any** block of that map color, for every color the blueprint uses. With a token the agent counts, withdraws, deposits and places blocks by color only: a chest may hold any mix of blocks of that color. The filler and dirt are always counted as themselves, never as a color. With tokens, `status.inventory.items` and `supply` events name the token (`"color:32": 64`) |
+| `palette` | object, optional | map color id (decimal string key) → `"color:<id>"` for **any** block of that map color (what the website sends), or one block item id that gives that color, for every color the blueprint uses. Omitted or empty: a token for every color the blueprint uses. With a token the agent counts, withdraws, deposits and places blocks by color only: a chest may hold any mix of blocks of that color. The filler and dirt are always counted as themselves, never as a color. With tokens, `status.inventory.items` and `supply` events name the token (`"color:32": 64`) |
 | `settings` | object, optional | per-task policies, below. Omitted fields take their defaults |
 
 `settings` fields (all optional):

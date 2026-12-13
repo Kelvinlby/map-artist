@@ -96,6 +96,10 @@ final class EndPhase {
 				return;
 			}
 			BlockPos chest = rec.task.restockChests.get(PreparePhase.GLASS_PANE);
+			if (chest == null) {
+				r.pause("supply: " + PreparePhase.GLASS_PANE, PreparePhase.GLASS_PANE);
+				return;
+			}
 			Status s = r.drive("pane", () -> Containers.withdraw(chest, Map.of(PreparePhase.GLASS_PANE, 1)));
 			if (s == Status.DONE) {
 				if (Inventory.count(PreparePhase.GLASS_PANE) > 0) r.stage = 1;
