@@ -33,7 +33,7 @@ case "${1:-}" in
     python3 -I "$LAB/lab.py" platform "${2:-patch}" > "$OUT/platform.mcfunction"
     while IFS= read -r c; do "$WALKLAB/lab.sh" mc "$c"; sleep 0.05; done < "$OUT/platform.mcfunction"
     sleep 2
-    "$WALKLAB/lab.sh" mc "clear WalkBot" "effect clear WalkBot" "$(tail -1 "$OUT/platform.mcfunction")"   # lab.py ends with the tp to the spawn
+    "$WALKLAB/lab.sh" mc "clear WalkBot" "effect clear WalkBot" "effect give WalkBot haste infinite 1 true" "$(tail -1 "$OUT/platform.mcfunction")"   # lab.py ends with the tp to the spawn; the bot keeps Haste II
     echo "platform built ($(wc -l < "$OUT/platform.mcfunction") commands)"
     # the platform lives in the plugin config, which ZenithProxy saves at shutdown: stop it, write, start it again
     pkill -f "ZenithProxy-.*SNAPSHOT.jar" 2>/dev/null; sleep 4
