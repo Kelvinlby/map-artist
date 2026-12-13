@@ -74,6 +74,13 @@ final class Run {
 
 	// trip scope (recomputed at NEXT_TRIP / resume)
 	Map<Integer, ColumnReq> req;
+	/**
+	 * This trip's columns (x, z packed as in {@link BuildPhase#keepBand}): every column a pixel it finalizes depends on.
+	 * Container walks never place in them and put back what they dig out of them (DugMender). Null: no trip under way.
+	 */
+	volatile java.util.Set<Long> passColumns;
+	/** Blocks container walks dug out of {@link #passColumns}, not yet put back (guarded by itself). */
+	final List<plugin.kelvinlby.mapartist.build.edit.DugMender.Dug> dug = new java.util.ArrayList<>();
 	List<Load> loads;
 	/** The load being worked: one of {@link #loads}, or a VERIFY fix load. */
 	Load load;
@@ -150,6 +157,28 @@ final class Run {
 					if (!record.strays.contains(pos)) record.strays.add(pos);
 				}
 			};
+			// what a container walk's fallback digs out of this trip's columns is put back once it is out (DugMender);
+			// only those walks may mine and place during a task, so a walk that may place is one of them
+			plugin.kelvinlby.mapartist.navigate.Walker.onMine = (pos, state, options) -> {
+				java.util.Set<Long> pass = passColumns;
+				if (!options.place() || pass == null || !pass.contains(BuildPhase.xz(pos.getX(), pos.getZ()))) return;
+				if (state < 0 || plugin.kelvinlby.mapartist.navigate.walk.States.isAir(state)) return;
+				String block = plugin.kelvinlby.mapartist.navigate.walk.States.name(state);
+				synchronized (dug) {
+					if (dug.stream().noneMatch(d -> d.pos().equals(pos))) dug.add(new plugin.kelvinlby.mapartist.build.edit.DugMender.Dug(pos, block));
+				}
+			};
+			plugin.kelvinlby.mapartist.build.io.Containers.mender(new plugin.kelvinlby.mapartist.build.io.Containers.Mender() {
+				@Override
+				public boolean due() {
+					return plugin.kelvinlby.mapartist.build.edit.DugMender.due(dug);
+				}
+
+				@Override
+				public plugin.kelvinlby.mapartist.build.Activity start() {
+					return new plugin.kelvinlby.mapartist.build.edit.DugMender(ctx(), dug);
+				}
+			});
 			int cx = cell.centerX(), cz = cell.centerZ();
 			// the platform: the cell with its north strip and a margin, the lane and the stations south of it
 			plugin.kelvinlby.mapartist.build.io.Drops.platform((x, z) -> x >= cx - 80 && x <= cx + 80 && z >= cz - 80 && z <= cz + 210);

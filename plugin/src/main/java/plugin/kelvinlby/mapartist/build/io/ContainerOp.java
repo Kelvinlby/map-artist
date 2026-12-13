@@ -76,6 +76,11 @@ abstract class ContainerOp implements Containers.Transfer {
 	private CompletableFuture<Walker.Result> walk;
 	private WalkPlanner.Goal walkGoal;
 	private boolean walkDefault;
+	/** Putting back blocks the fallback walk dug out of the build's columns (Containers.Mender), and how often this op did. */
+	private plugin.kelvinlby.mapartist.build.Activity mending;
+	private int mends;
+	/** Mends per op: a walk that keeps digging back through what was put back is left to the build's audit after this. */
+	private static final int MAX_MENDS = 3;
 	// open
 	private int openedId, reopenCount, preOpenId, clickWait;
 	private long contentsSerialAtClick;
@@ -169,7 +174,7 @@ abstract class ContainerOp implements Containers.Transfer {
 
 	@Override
 	public boolean atSafePoint() {
-		return phase == Phase.PRE || phase == Phase.WALK || phase == Phase.DONE || phase == Phase.FAILED;
+		return phase == Phase.PRE || (phase == Phase.WALK && mending == null) || phase == Phase.DONE || phase == Phase.FAILED;
 	}
 
 	@Override
@@ -196,6 +201,10 @@ abstract class ContainerOp implements Containers.Transfer {
 	}
 
 	private void cleanup() {
+		if (mending != null) {
+			mending.abort();
+			mending = null;
+		}
 		if (walk != null && !walk.isDone()) {
 			Walker w = MapArtistPlugin.WALKER;
 			if (w != null && walkGoal != null && walkGoal.equals(w.goal())) w.cancel();
@@ -249,6 +258,22 @@ abstract class ContainerOp implements Containers.Transfer {
 	// ---- WALK ----
 
 	private void tickWalk() {
+		if (mending != null) {
+			if (mending.tick() == Status.RUNNING) return;
+			mending = null;
+			return;
+		}
+		if (walkDefault && mends < MAX_MENDS) {
+			Containers.Mender m = Containers.mender();
+			if (m != null && m.due()) {
+				// out of the pocket the walk dug through: stop and put the build's blocks back, then walk on
+				stopWalk();
+				approaching = false;
+				mends++;
+				mending = m.start();
+				return;
+			}
+		}
 		if (inReach()) {
 			stopWalk();
 			next(Phase.OPEN);

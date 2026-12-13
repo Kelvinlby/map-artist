@@ -58,6 +58,28 @@ public final class Containers {
 		avoid = columns == null ? (x, z) -> false : columns;
 	}
 
+	/**
+	 * Puts back what a container walk's fallback (mining and placing allowed) dug out of the build's columns, once the bot
+	 * is out: asked every tick while such a walk runs; when {@link #due()} the walk stops, {@link #start()}'s activity
+	 * runs to its end, and the walk goes on.
+	 */
+	public interface Mender {
+		boolean due();
+
+		plugin.kelvinlby.mapartist.build.Activity start();
+	}
+
+	private static volatile Mender mender;
+
+	/** Sets the mender (the build's, during a task); null clears it. */
+	public static void mender(Mender m) {
+		mender = m;
+	}
+
+	static Mender mender() {
+		return mender;
+	}
+
 	/** Result of a finished transfer: item id -> count actually moved (positive in, negative out), and what the container held when closed. */
 	public interface Result {
 		Map<String, Integer> moved();

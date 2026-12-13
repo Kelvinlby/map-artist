@@ -55,6 +55,16 @@ public final class WalkPlanner {
 	public static volatile Keep keep;
 	/** Extra ticks to mine a kept block (20 s): enough to walk round a band, not a wall. */
 	private static final int KEEP_PENALTY = 400;
+	/**
+	 * Blocks a walk must never place into (bridges, pillars, crawl trapdoors): the build's columns whose pixels the map is
+	 * being made from. Read on the planner thread: the build sets an immutable snapshot; may be null.
+	 */
+	public static volatile Keep noPlace;
+
+	private static boolean placeBanned(int x, int y, int z) {
+		Keep k = noPlace;
+		return k != null && k.keep(x, y, z);
+	}
 
 	public interface BreakTime {
 		/** Ticks to mine the block with the best hotbar tool, or a negative number when it cannot be mined. */
@@ -784,7 +794,7 @@ public final class WalkPlanner {
 			return;
 		}
 		if (!r.place() || !r.interact() || r.trapdoor() == null || !a.stand() || Math.abs(a.feet() - ay) > 1.0E-6) return;
-		if (!cells.placeable(ax, ay + 1, az)) return;
+		if (!cells.placeable(ax, ay + 1, az) || placeBanned(ax, ay + 1, az)) return;
 		// Only worth it in front of somewhere to crawl: the cell beyond is crawl-only.
 		Cell beyond = cells.cell(ax + dx, ay, az + dz);
 		if (!beyond.crawlOnly()) return;
@@ -815,7 +825,7 @@ public final class WalkPlanner {
 		int cx = n.x + dx, cz = n.z + dz;
 		Cell c = cells.cell(cx, n.y, cz);
 		if (!c.known() || !Double.isNaN(c.feet()) || !c.open() || c.bad()) return;
-		if (!cells.placeable(cx, n.y - 1, cz)) return;
+		if (!cells.placeable(cx, n.y - 1, cz) || placeBanned(cx, n.y - 1, cz)) return;
 		AABB body = WalkCells.body(cx, cz, n.y, Pose.STANDING.height);
 		if (!cells.clear(body) || !cells.harmless(body)) return;
 		if (!cells.clear(WalkCells.sweep(n.x, n.z, cx, cz, n.y, Pose.STANDING.height))) return;
@@ -829,7 +839,7 @@ public final class WalkPlanner {
 	private void pillar(Node n, Cell here) {
 		if (n.placed >= r.scaffold() || here.climb() || Math.abs(here.feet() - n.y) > 1.0E-6) return;
 		if (!cells.solidFace(n.x, n.y - 1, n.z)) return;
-		if (!cells.placeable(n.x, n.y, n.z) || r.params().jumpVelocity() < 0.42 - 1.0E-6) return;
+		if (!cells.placeable(n.x, n.y, n.z) || placeBanned(n.x, n.y, n.z) || r.params().jumpVelocity() < 0.42 - 1.0E-6) return;
 		List<BlockPos> breaks = new ArrayList<>();
 		int topY = n.y + 2;
 		int above = cells.world.state(n.x, topY, n.z);

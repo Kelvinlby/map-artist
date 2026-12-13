@@ -125,6 +125,28 @@ public final class Walker {
 	private volatile Flight flight;
 	private Leg leg;
 	private Trip trip;
+	/** The block this walk last started mining (reported once to {@link #onMine}). */
+	private Trip minedTrip;
+	private BlockPos mined;
+
+	/** Told of each block a walk starts mining: its position, its state then, and the walk's options. */
+	@FunctionalInterface
+	public interface MineListener {
+		void mining(BlockPos pos, int state, Options options);
+	}
+
+	/** Told of every block a walk starts mining (the build puts back what container walks dig out of the band). May be null. */
+	public static volatile MineListener onMine;
+
+	private static void mining(BlockPos pos, int state, Options options) {
+		MineListener l = onMine;
+		if (l == null) return;
+		try {
+			l.mining(pos, state, options);
+		} catch (RuntimeException e) {
+			LOG.warn("Walker: mine listener failed", e);
+		}
+	}
 	private WalkEngine engine;
 	private BlockSource world;
 	private DimensionData engineDimension;
@@ -453,6 +475,11 @@ public final class Walker {
 			BlockPos pos = action.pos();
 			switch (action.kind()) {
 				case BREAK -> {
+					if (trip != minedTrip || !pos.equals(mined)) {
+						minedTrip = trip;
+						mined = pos;
+						mining(pos, WalkWorld.current().state(pos.getX(), pos.getY(), pos.getZ()), trip.options());
+					}
 					if (BlockBreaker.prepare(this, pos, INVENTORY_PRIORITY) && BlockBreaker.inReach(pos)) {
 						look = BlockBreaker.aim(pos);
 						BlockBreaker.click(keys, pos);

@@ -608,6 +608,9 @@ public final class BuildMachine implements TaskRunner {
 	void finishOutcome(Run r) {
 		plugin.kelvinlby.mapartist.navigate.walk.WalkPlanner.keep = null; // no band to keep once the task is over
 		plugin.kelvinlby.mapartist.interact.BlockPlacer.onPlace = null;
+		plugin.kelvinlby.mapartist.navigate.walk.WalkPlanner.noPlace = null;
+		plugin.kelvinlby.mapartist.navigate.Walker.onMine = null;
+		plugin.kelvinlby.mapartist.build.io.Containers.mender(null);
 		if (r.outcomeEmitted) return;
 		r.outcomeEmitted = true;
 		r.stopServices();
