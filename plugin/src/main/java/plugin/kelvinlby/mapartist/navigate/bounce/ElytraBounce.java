@@ -20,6 +20,13 @@ import static com.zenith.Globals.INPUTS;
  * <li>Sprint held through the bounce, as a player holding the sprint key does: the jump tick sprints, so the jump gets
  *     the 0.2 sprint impulse Grim predicts. ZenithProxy (like vanilla) keeps a running sprint while gliding and starts
  *     one only on the ground; it refuses it without food above 6.</li>
+ * <li>Timed presses: the server ends the glide when the bot lands, and the bot learns it D ticks after the landing
+ *     (measured, {@link #glideEnd}). Any tick it flies after that without a glide is a plain air tick (0.91 drag
+ *     against the glide's 0.99), as costly as the rest of the bounce. So while the glide still runs, jump is pressed and
+ *     released on alternate ticks, phased so that a fresh press falls on the tick the glide ends: the glide restarts on
+ *     that same tick. A press while the glide runs does nothing (no glide start while gliding), so this only sends
+ *     input packets, as a player tapping space. With D of 2 or less (no latency) the tick after the jump must be a
+ *     release, and one air tick is unavoidable.</li>
  * <li>Park: forward released (the sprint ends the vanilla way), no jump (no new glide), pitch 90 (no lift): the glide
  *     drops out and ground friction stops the bot.</li>
  * </ul>
@@ -34,6 +41,10 @@ public final class ElytraBounce {
 	private final int priority;
 	/** Jump as asked last tick: a glide start needs it released for a tick first. */
 	private boolean jumpHeld;
+	/** Ticks driven; the tick of the last landing (on the ground, still gliding), -1 when none is pending. */
+	private int tick, landedAt = -1, lastGround = Integer.MIN_VALUE / 2;
+	/** Ticks from a landing until the bot sees the glide ended (the server's answer), measured; -1 until known. */
+	private int glideEnd = -1;
 	private float yaw = Float.NaN;
 
 	public ElytraBounce(Object owner, int priority) {
@@ -44,11 +55,41 @@ public final class ElytraBounce {
 	/** Sprint-jump along {@code yaw} (turned toward it at most {@link #MAX_YAW_STEP} a tick) at {@link #PITCH}. */
 	public void bounce(float wantYaw) {
 		float y = turn(wantYaw);
+		tick++;
+		measure();
 		boolean jump;
-		if (BOT.isOnGround()) jump = true; // the sprint jump off the ground
-		else jump = !BOT.isFallFlying() && !jumpHeld; // a fresh press in the air starts the glide
+		int k = tick - lastGround;
+		if (BOT.isOnGround()) {
+			jump = true; // the sprint jump off the ground
+			lastGround = tick;
+		} else if (!BOT.isFallFlying()) {
+			jump = !jumpHeld; // a fresh press in the air starts the glide
+		} else if (glideEnd >= 3) {
+			// still gliding: alternate, a press on the tick before the glide is expected to end (input applies next tick)
+			jump = Math.floorMod(k - (glideEnd - 1), 2) == 0;
+		} else {
+			jump = false;
+		}
 		submit(Input.builder().pressingForward(true).sprinting(true).jumping(jump).build(), y, PITCH);
 		jumpHeld = jump;
+	}
+
+	/** Ticks from a landing until the glide's end reached the bot (the last measured), -1 until measured. */
+	public int glideEnd() {
+		return glideEnd;
+	}
+
+	/** A landing (on the ground, still gliding) starts the count; the glide seen ended stops it. */
+	private void measure() {
+		if (BOT.isOnGround() && BOT.isFallFlying()) {
+			if (landedAt < 0) landedAt = tick;
+		} else if (!BOT.isFallFlying() && landedAt >= 0) {
+			int d = tick - landedAt;
+			if (d > 0 && d < 40) glideEnd = d;
+			landedAt = -1;
+		} else if (!BOT.isOnGround() && landedAt >= 0 && tick - landedAt > 40) {
+			landedAt = -1; // a glide restarted on time is never seen ended: keep the last measure
+		}
 	}
 
 	/** Stop: no keys, pitch 90. */

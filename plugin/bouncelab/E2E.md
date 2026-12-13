@@ -10,8 +10,9 @@ Branch `worktree-elytra-flight` of https://github.com/Kelvinlby/map-artist (the 
 
 * `navigate/bounce/ElytraBounce`: elytra sprint-jump "bouncing" on flat ground. Every tick: forward and sprint held; jump
   on the ground; in the air, not gliding, jump released for one tick and then pressed, which starts the glide
-  (START_FALL_FLYING); pitch **fixed at 72.65**; yaw turned toward the goal at most 30 degrees a tick. Park = no keys,
-  pitch 90. No rockets.
+  (START_FALL_FLYING); while still gliding after a landing, jump alternates press / release, phased to the measured
+  delay D of the server's glide end so the glide restarts on the tick it ends; pitch **fixed at 72.65**; yaw turned toward
+  the goal at most 30 degrees a tick. Park = no keys, pitch 90. No rockets.
 * `navigate/bounce/BounceLeg`: one straight bounce toward a goal. The runway is the straight line from the bot to the goal,
   minus 3 blocks; every column the bot's box (half-width 0.45) crosses needs a full plain floor block (stone-like friction
   and jump factor, no fluid) at the start's floor height and 3 blocks of air above. Unloaded chunks end the runway. It is
@@ -126,7 +127,7 @@ gliding, sprint, pose, y, vertical and horizontal speed): use it to see where sp
 
 | # | check | pass |
 |---|---|---|
-| B1 | speed | `long` or `far`: **best 2 s at least 100 km/h** (27.8 m/s, 1.39 blocks a tick). Report avg and best for every course. Known: on the author's machine (localhost, no latency) it settled at about 79 km/h, see 3.5 |
+| B1 | speed | at a realistic ping (`./lab.sh ping 100`, also 50 and 200): `far` **best 2 s at least 100 km/h** (27.8 m/s, 1.39 blocks a tick). Report avg and best for every course and ping. Known: ~148 km/h best at 50-200 ms, ~79 km/h at 0 ms (see 3.5) |
 | B2 | Grim | **0** Grim alerts and 0 `moved wrongly` / `moved too quickly` over all courses. Also no setback: `max tick` stays under about 3 b/t, and the trace (below) shows no position jumps back |
 | B3 | glide | `gliding` share well above 50 % on long courses (the glide restarts every bounce) |
 | B4 | precision | every course ends `ARRIVED`, at rest in the goal column (`pos` x within the goal block, z the row) |
@@ -138,14 +139,22 @@ gliding, sprint, pose, y, vertical and horizontal speed): use it to see where sp
 Folia note: `fill` may refuse to cross region borders. If `wall` reports no wall (`flags` and parking show nothing hit),
 check the blocks (`./lab.sh mc "execute if block 150 -59 400 stone run say wall-ok"`) and use smaller `fill`s.
 
-### 3.5 Known result (author's machine, localhost)
+### 3.5 Known results (author's machine)
 
-All courses flagless (0 Grim alerts, 0 movement warnings), 90 % of ticks gliding, every walk ARRIVED, the wall course
-parked before the wall. Speed settled at about 22 b/s (79 km/h) on `far`. The per-tick trace shows why: the server ends
-the glide when the bot lands, and on localhost that reaches the bot on the tick right after the jump, when jump must
-still be released (a glide restarts only on a fresh press). That one tick is flown as a plain air tick (0.91 drag
-instead of the glide's 0.99) and costs about as much speed as the rest of the bounce. Report whether a real network
-latency changes this (`~/e2e` has no latency tool; a TCP delay proxy between ZenithProxy and the server would show it).
+`./lab.sh ping <ms>` restarts ZenithProxy through `delay.py`, a fixed round trip between it and the server (0: direct).
+Results on Folia + Grim `1b9b831`, all flagless (0 Grim alerts, 0 movement warnings), every walk ARRIVED, the wall
+course parked before the wall:
+
+| ping | far (1500 m) avg / best 2 s | gliding | long (600 m) |
+|---|---|---|---|
+| 0 ms | 76 / 79 km/h | 90 % | 72 / 80 km/h |
+| 50 ms | 130 / 148 km/h | 99 % | |
+| 100 ms | 130 / 148 km/h | 99 % | 110 / 144 km/h, 20 s |
+| 200 ms | 126 / 147 km/h | 99 % | |
+
+At 0 ms the server's glide end reaches the bot on the tick right after the jump, when jump must still be released, so
+that tick is flown as a plain air tick (0.91 drag instead of 0.99), which halves the speed. With 2+ ticks of delay the
+timed presses restart the glide on the tick it ends. Production always has some ping; test at 50-200 ms.
 
 ### 3.4 Debugging a failure
 

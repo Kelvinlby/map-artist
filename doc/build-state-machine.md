@@ -605,7 +605,12 @@ since a bounce slides past what it came for. Otherwise it bounces only when:
   floor block (friction and jump factor of stone, no fluid) at the start's floor height and three blocks of air above.
 
 The bounce: forward and sprint held, jump on the ground, and in the air a fresh jump press (released for a tick first) to
-start the glide; pitch fixed at 72.65. The runway ahead is re-read every tick as chunks load, and the bot parks (no keys,
+start the glide; pitch fixed at 72.65. The server ends the glide when the bot lands, and the bot learns it D ticks
+later (measured every bounce). A tick flown after that without a glide is a plain air tick (0.91 drag against 0.99) and
+costs as much speed as the rest of the bounce, so while the glide still runs jump is pressed and released on alternate
+ticks, phased so a fresh press falls on the tick the glide ends and restarts it at once. With D of 2 or less (no
+latency) one air tick per bounce is unavoidable. Bounce lab, 1500 m: about 79 km/h on localhost, 148 km/h (best 2 s;
+130 average) at 50, 100 and 200 ms ping, flagless on Grim. The runway ahead is re-read every tick as chunks load, and the bot parks (no keys,
 pitch 90) once what is left is about what it needs to stop: the rest of the air, the server's glide end (measured), ground
 friction. A bump, a drop off the floor or a stall parks it early. Wherever it stops, the walk goes on from there.
 

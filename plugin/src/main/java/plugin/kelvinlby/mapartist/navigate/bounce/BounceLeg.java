@@ -35,8 +35,6 @@ public final class BounceLeg {
 	private final BlockSource world;
 	private Phase phase = Phase.BOUNCE;
 	private int ticks, parkTicks, stillTicks;
-	/** Ticks the server took to end the glide after a landing (the bot slides on, gliding, meanwhile); measured. */
-	private int glideEndTicks = 4, landedGliding = -1;
 	private String status = "bouncing";
 
 	/**
@@ -87,7 +85,8 @@ public final class BounceLeg {
 	 */
 	double stopDistance(double speed) {
 		double airTicks = BOT.isOnGround() ? 0 : 5;
-		return speed * (airTicks + glideEndTicks) + speed * GROUND_KEEP / (1 - GROUND_KEEP) + 1;
+		int glideEnd = driver.glideEnd() < 0 ? 4 : driver.glideEnd();
+		return speed * (airTicks + glideEnd) + speed * GROUND_KEEP / (1 - GROUND_KEEP) + 1;
 	}
 
 	public String status() {
@@ -101,7 +100,6 @@ public final class BounceLeg {
 		double vx = BOT.getVelocity().getX(), vz = BOT.getVelocity().getZ();
 		double speed = Math.hypot(vx, vz);
 		float yaw = ElytraBounce.yawTo(x, z, goalX, goalZ);
-		measureGlideEnd();
 		switch (phase) {
 			case BOUNCE -> {
 				double runway = runway(world, x, z, goalX, goalZ, floorY);
@@ -143,15 +141,4 @@ public final class BounceLeg {
 		}
 	}
 
-	/** Ticks from touching the ground while gliding until the glide has ended. */
-	private void measureGlideEnd() {
-		boolean landed = BOT.isOnGround() && BOT.isFallFlying();
-		if (landed && landedGliding < 0) landedGliding = ticks;
-		if (!BOT.isFallFlying() && landedGliding >= 0) {
-			int t = ticks - landedGliding;
-			if (t > 0 && t < 40) glideEndTicks = Math.max(1, (glideEndTicks * 3 + t + 1) / 4);
-			landedGliding = -1;
-		}
-		if (!BOT.isOnGround() && !BOT.isFallFlying()) landedGliding = -1;
-	}
 }

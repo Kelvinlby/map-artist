@@ -7,6 +7,7 @@
 #   lab.sh start                          start the server and ZenithProxy, wait until the bot is in game
 #   lab.sh restart                        after a plugin change: rebuild and restart ZenithProxy (server keeps running)
 #   lab.sh test [course...]               run courses (all when none); results in out/results.txt
+#   lab.sh ping <ms>                      ZenithProxy reconnects through delay.py with that round trip (0: direct)
 #   lab.sh mc "<command>"...              send server console commands
 #   lab.sh stop                           stop both
 set -u
@@ -19,6 +20,7 @@ SERVER_PORT=25740
 PROXY_PORT=25791
 LAB_PORT=25792
 API_PORT=8786
+DELAY_PORT=25741
 BOT=BounceBot
 mkdir -p "$OUT"
 
@@ -70,7 +72,11 @@ start() {
     if grim_config | grep -q true; then mc "grim reload"; fi
     mc "whitelist off" "gamerule advance_time false" "gamerule advance_weather false" "time set day"
   }
-  # ZenithProxy's dev config pointed at this lab with an offline account; the agent API on its own port
+  configure
+  start_proxy
+}
+
+configure() { # ZenithProxy's dev config pointed at this lab with an offline account; the agent API on its own port
   mkdir -p "$RUN/plugins/map-artist"
   [ -f "$RUN/config.json" ] || echo '{}' > "$RUN/config.json"
   python3 - "$RUN/config.json" "$RUN/plugins/map-artist/config.json" <<PY
@@ -78,7 +84,7 @@ import json, os, sys
 p = sys.argv[1]
 c = json.load(open(p))
 a = c.setdefault('authentication', {}); a['accountType'] = 'offline'; a['username'] = '$BOT'
-cl = c.setdefault('client', {}); cl['server'] = {'address': '127.0.0.1', 'port': $SERVER_PORT}; cl['autoConnect'] = True
+cl = c.setdefault('client', {}); cl['server'] = {'address': '127.0.0.1', 'port': ${CONNECT_PORT:-$SERVER_PORT}}; cl['autoConnect'] = True
 c.setdefault('server', {}).setdefault('bind', {})['port'] = $PROXY_PORT
 json.dump(c, open(p, 'w'), indent=2)
 m = sys.argv[2]
@@ -87,7 +93,6 @@ mc.setdefault('api', {})['port'] = $API_PORT
 json.dump(mc, open(m, 'w'), indent=2)
 PY
   echo $LAB_PORT > "$RUN/plugins/map-artist/walklab.port"
-  start_proxy
 }
 
 start_proxy() { # ZenithProxy with the freshly built plugin; waits until the bot is in game
@@ -109,8 +114,23 @@ stop() {
   [ -f "$SRV/console.in" ] && mc "stop"
   sleep 8
   for p in $(pids_in "$SRV" 'tail -n0 -F console.in'); do kill $p; done
+  for p in $(pids_in "$LAB" 'delay.py'); do kill $p; done
   rm -f "$RUN/plugins/map-artist/walklab.port"
   echo "stopped"
+}
+
+ping() { # ms: ZenithProxy restarted and connected through delay.py (that round trip), or directly for 0
+  local ms=${1:?usage: lab.sh ping <ms>}
+  for p in $(pids_in "$LAB" 'delay.py'); do kill $p; done
+  stop_proxy
+  if [ "$ms" -gt 0 ]; then
+    (cd "$LAB" && nohup python3 delay.py $DELAY_PORT $SERVER_PORT "$ms" > "$OUT/delay.out" 2>&1 &)
+    sleep 1
+    CONNECT_PORT=$DELAY_PORT configure
+  else
+    configure
+  fi
+  start_proxy
 }
 
 flags() { grep -cE "\[GrimAC\]|Grim.*failed|moved too quickly|moved wrongly" "$OUT/server.out"; }
@@ -151,6 +171,7 @@ case "${1:-}" in
   restart) restart ;;
   stop) stop ;;
   mc) shift; mc "$@" ;;
+  ping) shift; ping "$@" ;;
   test) shift; : > "$OUT/results.txt"; for t in ${@:-$ALL}; do t_$t; done ;;
   *) sed -n 2,12p "$0"; exit 1 ;;
 esac
