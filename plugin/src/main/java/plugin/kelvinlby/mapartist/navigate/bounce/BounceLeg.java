@@ -10,22 +10,22 @@ import static com.zenith.Globals.BOT;
  * One straight elytra bounce toward a goal column over flat ground, ending at rest a few blocks short of it (the walk
  * does the rest, block-precise). The runway is the straight line from the bot to the goal: every column the bot's box
  * crosses has a full, plain floor at the start's floor height and three blocks of air over it. Only the clear part of
- * the line ahead counts, re-read every tick as chunks load; the bot parks once what is left of it is about what it
- * needs to stop.
+ * the line ahead counts, re-read every tick as chunks load; the bot parks once {@link #STOP_DISTANCE} blocks of it
+ * are left (a fixed distance: the stop does not grow with the speed).
  * <p>
  * Ends (see {@link #tick}) once the bot stands still on the ground after parking, or at once when the runway turns out
  * shorter than it needs; a bump, a drop off the floor or a stall parks it early. It never fails: wherever it stops, the
  * walk goes on from there.
  */
 public final class BounceLeg {
-	/** Shortest clear runway worth a bounce (blocks); shorter trips are walked. */
-	public static final double MIN_RUNWAY = 32;
+	/** Shortest clear runway worth a bounce (blocks); shorter trips are walked. Short enough for chest to chest in the stock area. */
+	public static final double MIN_RUNWAY = 12;
 	/** Come to rest this far short of the goal. */
 	static final double SHORT_OF_GOAL = 3;
 	/** Half the width of the corridor checked around the line (the box is 0.6 wide, plus a margin). */
 	static final double HALF_WIDTH = 0.45;
-	/** Ground friction while not gliding (0.6 slipperiness x 0.91): a speed v slides about v * F / (1 - F). */
-	static final double GROUND_KEEP = 0.546;
+	/** Runway left (blocks) when the bot parks: the bounce stops within a fixed distance, whatever its speed. */
+	static final double STOP_DISTANCE = 3;
 
 	private enum Phase { BOUNCE, PARK, DONE }
 
@@ -79,16 +79,6 @@ public final class BounceLeg {
 		return true;
 	}
 
-	/**
-	 * Blocks the bot travels from now until at rest once parked: what is left of the air (pitch 90 drops it within a
-	 * few ticks), the server's glide end (gliding on the ground keeps 0.99 a tick), then ground friction.
-	 */
-	double stopDistance(double speed) {
-		double airTicks = BOT.isOnGround() ? 0 : 5;
-		int glideEnd = driver.glideEnd() < 0 ? 4 : driver.glideEnd();
-		return speed * (airTicks + glideEnd) + speed * GROUND_KEEP / (1 - GROUND_KEEP) + 1;
-	}
-
 	public String status() {
 		return status;
 	}
@@ -109,7 +99,7 @@ public final class BounceLeg {
 					return true;
 				}
 				String why = null;
-				if (runway <= stopDistance(speed)) why = "runway end";
+				if (runway <= STOP_DISTANCE) why = "runway end";
 				else if (BOT.isHorizontalCollision()) why = "bumped";
 				else if (BOT.getY() < floorY - 0.5) why = "off the floor";
 				else if (ticks > 40 && speed < 0.1) why = "stalled";

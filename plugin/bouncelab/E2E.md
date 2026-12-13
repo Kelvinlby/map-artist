@@ -16,8 +16,8 @@ Branch `worktree-elytra-flight` of https://github.com/Kelvinlby/map-artist (the 
 * `navigate/bounce/BounceLeg`: one straight bounce toward a goal. The runway is the straight line from the bot to the goal,
   minus 3 blocks; every column the bot's box (half-width 0.45) crosses needs a full plain floor block (stone-like friction
   and jump factor, no fluid) at the start's floor height and 3 blocks of air above. Unloaded chunks end the runway. It is
-  re-read every tick; the bot parks once the runway left is about its stopping distance. A bump, a drop below the floor
-  or a stall parks it early. Shortest runway that starts a bounce: 32 blocks.
+  re-read every tick; the bot parks once 3 blocks of runway are left (fixed, not from the speed). A bump, a drop below the floor
+  or a stall parks it early. Shortest runway that starts a bounce: 12 blocks.
 * `navigate/Walker`: `Walker.flight(hook)` is asked at the start of every walk and again every second on the way (on the ground, no block action for a second), and may return a leg run before the
   walk; the walk then finishes block-precise from wherever the leg ended.
 * Walks to pick up drops bounce only while far: `Collector`'s walks and the death-recovery walk use
@@ -25,7 +25,7 @@ Branch `worktree-elytra-flight` of https://github.com/Kelvinlby/map-artist (the 
   last 8 blocks (plus the bounce's own stop margin) are always walked.
 * `build/service/ElytraTravel`: the build's hook. Bounces only while a task works (states FETCH_MAP to CLEANUP), with
   `engine.elytraBounce` on (agent config, default true), on the ground, food above 6, a **worn** elytra with durability
-  for the trip (distance / 15 + 11), and 32+ blocks of runway.
+  for the trip (distance / 15 + 11), and 12+ blocks of runway.
 * Kit (`build/io/Elytra`, `build/service/ServiceLayer`, `Mend`): the elytra is worn the whole task. EQUIP keeps an
   elytra the bot already wears; otherwise it takes the best one from the dump chest, and a chestplate the bot wears goes
   into the dump chest first (`task.json` `chestplate`). RESTORE puts that chestplate back on and returns the dump's
@@ -204,7 +204,7 @@ Watch `walklab/out/zenith.out` (the maplab writes ZenithProxy's log there) and `
 | K4 | task | the task ends DONE with the usual result (all pixels verified, map delivered) |
 | K5 | RESTORE | the iron chestplate is worn again, the elytra is back in the dump chest, `task.json` `chestplate` null, AutoArmor back to its value before the task (ZenithProxy `run/config.json`, `client.extra.autoArmor.enabled`) |
 | K6 | own elytra | repeat with the bot wearing an elytra before the task and none in the dump chest: it keeps the elytra on through RESTORE, `elytraFromDump` false |
-| K8 | no bounce up to a drop | every `bouncing toward` line while the task is in COLLECT (`maplab.sh watch` prints the states; match the log times) says `(the last N m on foot)` with N ≥ 8, and the bot lands at least 8 blocks short of the drop it walks to; drops nearer than ~43 blocks are walked all the way. The same on the way back to a death position (optional: `maplab.sh mc "kill WalkBot"` mid-task) |
+| K8 | no bounce up to a drop | every `bouncing toward` line while the task is in COLLECT (`maplab.sh watch` prints the states; match the log times) says `(the last N m on foot)` with N ≥ 8, and the bot lands at least 8 blocks short of the drop it walks to; drops nearer than ~23 blocks (8 on foot + 12 runway + 3) are walked all the way. The same on the way back to a death position (optional: `maplab.sh mc "kill WalkBot"` mid-task) |
 | K7 | switch off | with `engine.elytraBounce: false` in `run/plugins/map-artist/config.json` (ZenithProxy stopped while editing), no `bouncing toward` lines and no elytra fetched |
 
 If time is short, K1, K2, K4, K5 and K8 matter most.

@@ -601,7 +601,7 @@ Faults cost 0–10 % extra time, and a tight stock 23 %. No run produced a wrong
 ## 13. Elytra bounce
 
 Walking is most of a trip's time, and the platform is flat. So a walk whose goal is far starts with an elytra
-sprint-jump bounce (`navigate/bounce`, no rockets), which stops a few blocks short of the goal; the walker then walks the
+sprint-jump bounce (`navigate/bounce`, no rockets), which parks when 3 blocks of runway are left (a fixed distance, whatever the speed), the runway ending 3 blocks short of the goal; the walker then walks the
 rest, block-precise. `Walker.flight` is asked at the start of every walk and again every second on the way, so a walk that starts where the straight line is blocked (between the restock chests) bounces once it is out in the open; the build's `ElytraTravel` answers it while a
 task works (`SURVEY` through `CLEANUP`, never while paused or restoring). A walk to pick up drops (`COLLECT`'s walks and
 the walk back to a death position) keeps its last 8 blocks on foot (`Walker.walkTo` with `onFoot`, `Collector.ON_FOOT`),
@@ -612,7 +612,7 @@ bounces only when:
 * agent config `engine.elytraBounce` is on (default);
 * the bot stands on the ground at a whole-block height, out of water, no container open, food above 6 (a sprint needs it);
 * the worn elytra has durability for the trip plus 10 (a glide wears about 1 a second);
-* the straight line to the goal has at least 32 blocks of runway: every column the bot's box crosses has a full plain
+* the straight line to the goal has at least 12 blocks of runway (so chest to chest in the stock area bounces too): every column the bot's box crosses has a full plain
   floor block (friction and jump factor of stone, no fluid) at the start's floor height and three blocks of air above.
 
 The bounce: forward and sprint held, jump on the ground, and in the air a fresh jump press (released for a tick first) to
