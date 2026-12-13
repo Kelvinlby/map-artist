@@ -211,7 +211,9 @@ public final class ColumnEditor implements Activity {
 		scaffold.add(BlockRegistry.DIRT);
 		Block filler = Hands.block(ctx.task.filler);
 		if (filler != null) scaffold.add(filler);
-		this.walkOptions = new Walker.Options(Mode.BALANCED, true, true, false, false, Set.copyOf(scaffold), Set.of(), false, 10_000, true);
+		// no scaffolding: a block placed to get somewhere outside the map is one the recycling never sees (the lab's lane
+		// kept resin blocks); walks may still mine their way (AUDIT rebuilds what they touch)
+		this.walkOptions = new Walker.Options(Mode.BALANCED, true, false, false, false, Set.of(), Set.of(), false, 10_000, true);
 		this.surplus = this::defaultSurplus;
 		this.breaker = new BreakEngine(this, Hands.INPUT_PRIORITY, Hands.INVENTORY_PRIORITY);
 		this.placer = new PlaceEngine(this, Hands.INPUT_PRIORITY, Hands.INVENTORY_PRIORITY, cell.airplace());

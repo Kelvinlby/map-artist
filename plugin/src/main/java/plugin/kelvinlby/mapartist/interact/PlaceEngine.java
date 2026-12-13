@@ -163,6 +163,7 @@ public final class PlaceEngine {
 			submit(Input.builder(), look);
 			float dyaw = plugin.kelvinlby.mapartist.navigate.geom.Mth.wrapDegrees(BOT.getYaw() - look.yaw());
 			if (Math.abs(dyaw) > LOOK_TOLERANCE || Math.abs(BOT.getPitch() - look.pitch()) > LOOK_TOLERANCE) return result(Status.TURNING);
+			BlockPlacer.placing(pos);
 			use(pos, face, hit);
 			return new Result(Status.SENT, List.of(pos));
 		}
@@ -235,6 +236,7 @@ public final class PlaceEngine {
 				client.sendAsync(new ServerboundSetCarriedItemPacket(slot));
 				selected = slot;
 			}
+			BlockPlacer.placing(pos);
 			use(h.clicked(), h.face(), h.hit());
 			timeouts.put(pos, now);
 			window.addLast(now);

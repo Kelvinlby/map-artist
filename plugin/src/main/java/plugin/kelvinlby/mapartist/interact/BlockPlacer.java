@@ -104,7 +104,26 @@ public final class BlockPlacer {
 	}
 
 	/** The right click placing it, from the main hand, to merge with the tick's movement keys. */
+	/**
+	 * Told of every block placement sent (the walker's scaffold, the place engine's clicks and packets), with the position
+	 * the block goes to: the build records those outside the map so its recovery pass can take them back. May be null.
+	 */
+	public static volatile java.util.function.Consumer<BlockPos> onPlace;
+
+	/** Reports a placement to {@link #onPlace}. */
+	public static void placing(BlockPos target) {
+		var l = onPlace;
+		if (l != null && target != null) {
+			try {
+				l.accept(target);
+			} catch (RuntimeException ignored) {
+				// a listener failure must not stop the placement
+			}
+		}
+	}
+
 	public static Input.Builder click(Input.Builder keys, Placement p) {
+		placing(p.target());
 		return keys.rightClick(true).leftClick(false).hand(Hand.MAIN_HAND).clickRequiresRotation(true)
 			.clickTarget(new ClickTarget.BlockPosition(p.support().getX(), p.support().getY(), p.support().getZ()));
 	}

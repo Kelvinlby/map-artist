@@ -39,6 +39,11 @@ public class TaskRecord {
 	/** The xp bath lever may have been left on (§6.4). */
 	public boolean leverOn;
 	/**
+	 * Blocks the bot placed outside the map's columns (scaffolding of walks, a placement gone astray), in the order
+	 * placed: the recovery pass mines those still standing. Positions only the agent knows; never reported.
+	 */
+	public List<BlockPos> strays = new ArrayList<>();
+	/**
 	 * The task's unlocked map was put in the product chest by a HANDOVER (account swap): the next account takes it from
 	 * there at FETCH_MAP instead of an empty map.
 	 */
