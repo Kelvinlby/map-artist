@@ -21,11 +21,14 @@ import java.util.Map;
  * {@link #leverMissing()} tell the caller whether the bath worked (else it swaps the tool).
  * <p>
  * With {@code mend = false} it only switches the lever off (the "lever left on" need).
+ * <p>
+ * "On" and "off" are the bath's, not the lever's: on an inverted machine (platform.xpLeverInverted) the bath runs while
+ * the lever is unpowered, so "on" is the lever off ({@link #running}).
  */
 public final class Mend implements Activity {
 	private static final long NO_GAIN_MILLIS = 5_000;
 
-	private enum Phase { WALK, FIND, NEXT, SELECT, ON, MEND, E_ON, E_MEND, E_OFF, OFF, DONE }
+	private enum Phase { WALK, FIND, NEXT, SELECT, ON, MEND, E_ON, E_MEND, OFF, DONE }
 
 	private final BuildContext ctx;
 	private final ServiceLayer service;
@@ -55,9 +58,9 @@ public final class Mend implements Activity {
 
 		/** 1 when the lever reads {@code want}, 0 while switching, -1 when it cannot (gone, out of reach, no change). */
 		int to(boolean want) {
-			Boolean powered = WorldView.leverPowered(lever);
-			if (powered == null) return -1;
-			if (powered == want) return 1;
+			Boolean on = running(ctx, lever);
+			if (on == null) return -1;
+			if (on == want) return 1;
 			if (++sinceClick < 10) {
 				Hands.still(Mend.this);
 				return 0;
@@ -85,6 +88,24 @@ public final class Mend implements Activity {
 	/** True when no lever was found at the bath. */
 	public boolean leverMissing() {
 		return leverMissing;
+	}
+
+	/**
+	 * Whether the xp bath runs, from its lever: powered, or (platform.xpLeverInverted, an inverted machine) not powered;
+	 * null when there is no lever. Every on and off in mending is the bath's, never the lever's raw state.
+	 */
+	static Boolean running(BuildContext ctx, BlockPos lever) {
+		Boolean powered = lever == null ? null : WorldView.leverPowered(lever);
+		return powered == null ? null : powered ^ inverted();
+	}
+
+	/**
+	 * Whether the bath runs with its lever off, from the agent's live config (platform.xpLeverInverted), not the task's
+	 * copy: the task is filled in from the platform when it is accepted, so a task accepted before the setting changed
+	 * kept the old value, read the inverted lab bath as a normal one, and switched it on at every "off" click.
+	 */
+	static boolean inverted() {
+		return plugin.kelvinlby.mapartist.MapArtistPlugin.CONFIG.get().platform.xpLeverInverted;
 	}
 
 	static BlockPos findLever(BlockPos bath) {
@@ -154,7 +175,7 @@ public final class Mend implements Activity {
 					seen.putIfAbsent(tool, new int[] {best, best});
 					lastGain = System.currentTimeMillis();
 					// the lever stays on from one tool to the next
-					phase = Boolean.TRUE.equals(WorldView.leverPowered(lever)) && ctx.record.leverOn ? Phase.MEND : Phase.ON;
+					phase = Boolean.TRUE.equals(running(ctx, lever)) && ctx.record.leverOn ? Phase.MEND : Phase.ON;
 					if (phase == Phase.MEND) service.mending = true;
 				}
 				return Status.RUNNING;
@@ -191,7 +212,7 @@ public final class Mend implements Activity {
 				if (!Hands.select(this, Hands.FOOD)) return Status.RUNNING;
 				elytraBest = Elytra.kitDurability();
 				if (elytraStart < 0) elytraStart = elytraBest;
-				if (Boolean.TRUE.equals(WorldView.leverPowered(lever)) && ctx.record.leverOn) {
+				if (Boolean.TRUE.equals(running(ctx, lever)) && ctx.record.leverOn) {
 					service.mending = true;
 					lastGain = System.currentTimeMillis();
 					phase = Phase.E_MEND;
@@ -220,20 +241,11 @@ public final class Mend implements Activity {
 				}
 				var st = Elytra.chest();
 				int max = st == null ? -1 : plugin.kelvinlby.mapartist.build.io.Items.maxDamage(st);
-				if (!Elytra.worn() || (max > 0 && d >= max) || System.currentTimeMillis() - lastGain >= NO_GAIN_MILLIS) phase = Phase.E_OFF;
-				return Status.RUNNING;
-			}
-			case E_OFF -> {
-				int r = toggle.to(false);
-				if (r == 0) return Status.RUNNING;
-				service.mending = false;
-				if (r < 0) {
-					failure = "could not switch the xp bath lever off";
-					return Status.FAILED;
+				if (!Elytra.worn() || (max > 0 && d >= max) || System.currentTimeMillis() - lastGain >= NO_GAIN_MILLIS) {
+					toggle.reset();
+					phase = Phase.OFF;
 				}
-				setLeverOn(false);
-				phase = Phase.DONE;
-				return Status.DONE;
+				return Status.RUNNING;
 			}
 			case OFF -> {
 				int r = toggle.to(false);
@@ -279,7 +291,7 @@ public final class Mend implements Activity {
 		service.mending = false;
 		if (lever != null && ctx.record.leverOn) {
 			// One click if it reads on and is in reach; leverOn stays set until the lever is seen off
-			if (Boolean.TRUE.equals(WorldView.leverPowered(lever)) && Hands.inReach(lever)) Hands.click(this, lever);
+			if (Boolean.TRUE.equals(running(ctx, lever)) && Hands.inReach(lever)) Hands.click(this, lever);
 		}
 		phase = Phase.DONE;
 	}

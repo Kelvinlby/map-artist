@@ -226,16 +226,25 @@ public final class ServiceLayer {
 		if (kit) {
 			// Tool (§6.4)
 			int dur = Inventory.toolDurability();
+			int worn = Inventory.wornAt(s.toolReserve);
+			boolean mining = st == State.EDIT || st == State.COLLECT || st == State.CLEANUP;
 			if (dur < 0) detect(Kind.TOOL_MISSING, Priority.DUE_NOW, "no pickaxe in hotbar 0");
-			else if (dur <= s.toolReserve && (st == State.EDIT || st == State.COLLECT || st == State.CLEANUP))
+			else if (dur <= worn && mining)
 				detect(Kind.TOOL_CRITICAL, Priority.DUE_NOW, "durability " + dur);
 			else if (dur - lookToolNeed < s.toolReserve) detect(Kind.TOOL_LOW, Priority.DUE_AT_DEPOT, "durability " + dur + ", next load needs " + lookToolNeed);
 			else if (s.spareTool && spareSlot() == SPARE_SLOT_NONE) detect(Kind.TOOL_LOW, Priority.DUE_AT_DEPOT, "spare");
 			// Shovel and axe: missing or low -> serviced at the next depot (the editor never mines with a tool at its
 			// reserve, so they never get critical); after a failed fetch, not again for 10 minutes
 			for (Tool t : OPTIONAL_TOOLS) {
+				int d = t.durability();
+				// worn while mining: the xp bath at once (nothing mines with a worn tool, and a block it is the only
+				// right tool for, grass with the shovel, waits for it)
+				if (d >= 0 && d <= worn && mining) {
+					detect(Kind.TOOL_CRITICAL, Priority.DUE_NOW, t.label + " worn, durability " + d);
+					continue;
+				}
 				if (now < toolUnavailableUntil[t.ordinal()]) continue;
-				if (toolLow(t)) detect(Kind.TOOL_LOW, Priority.DUE_AT_DEPOT, t.label + (t.durability() < 0 ? " missing" : " durability " + t.durability()));
+				if (toolLow(t)) detect(Kind.TOOL_LOW, Priority.DUE_AT_DEPOT, t.label + (d < 0 ? " missing" : " durability " + d));
 			}
 
 			// Elytra (worn the whole task): put on when only carried, fetched when missing, mended at the bath below
@@ -269,14 +278,16 @@ public final class ServiceLayer {
 		BlockPos bath = ctx.task.xpBath;
 		if (bath != null && !mending) {
 			BlockPos lever = Mend.findLever(bath);
-			Boolean powered = lever == null ? null : WorldView.leverPowered(lever);
-			if (Boolean.TRUE.equals(powered) != ctx.record.leverOn && powered != null) {
-				ctx.record.leverOn = powered;
+			// the bath runs: the lever powered, or unpowered on an inverted machine (platform.xpLeverInverted)
+			Boolean runs = Mend.running(ctx, lever);
+			if (runs != null && runs != ctx.record.leverOn) {
+				ctx.record.leverOn = runs;
 				save();
 			}
 			if (ctx.record.leverOn) {
-				boolean near = lever != null ? Hands.inReach(lever) || Hands.distance(bath) <= 6 : Hands.distance(bath) <= 6;
-				detect(Kind.LEVER_ON, near ? Priority.DUE_NOW : Priority.DUE_AT_DEPOT, bath.toShortString());
+				// a bath left running burns the xp stock every second: stop it now, wherever the bot is (it was left for
+				// the next depot stop, minutes away)
+				detect(Kind.LEVER_ON, Priority.DUE_NOW, bath.toShortString());
 			}
 		}
 
@@ -685,7 +696,7 @@ public final class ServiceLayer {
 	/** Missing, or not enough durability left for the next load above the reserve. */
 	private boolean toolLow(Tool t) {
 		int d = t.durability();
-		return d < 0 || d - lookToolNeed < ctx.settings.toolReserve + 1;
+		return d < 0 || d <= Inventory.wornAt(ctx.settings.toolReserve) || d - lookToolNeed < ctx.settings.toolReserve + 1;
 	}
 
 	/**

@@ -48,6 +48,11 @@ public class MapArtistConfig {
         public boolean airplace = false;
         /** The xp bath of doc/platform.md §3 is built (feet block {@code (128a-3, groundY+1, 128b+76)}). */
         public boolean xpBath = false;
+        /**
+         * The xp bath runs while its lever is off (an inverted machine). False: it runs while the lever is on (powered),
+         * as the bath of doc/platform.md §3 does.
+         */
+        public boolean xpLeverInverted = false;
         /** Filler item for supports and references; restock chest R0 holds it. */
         public String filler = "minecraft:resin_block";
     }

@@ -69,10 +69,39 @@ public final class Hands {
 	 */
 	public static final int CLICK_PRIORITY = Walker.INPUT_PRIORITY + 1;
 
-	/** Hold "use" with the main hand on nothing (eating), this tick. */
+	/**
+	 * Hold "use" with the main hand on nothing (eating), this tick, looking where nothing clickable is in reach: ZenithProxy
+	 * still traces the crosshair, and a right click on a block in it would click that block first (a lever, a chest).
+	 */
 	public static void use(Object owner) {
 		submit(owner, Input.builder().rightClick(true).hand(Hand.MAIN_HAND).clickTarget(ClickTarget.None.INSTANCE)
-			.clickRequiresRotation(false).build(), null, CLICK_PRIORITY);
+			.clickRequiresRotation(true).build(), safeLook(), CLICK_PRIORITY);
+	}
+
+	/** Looks to try while eating, as (yaw, pitch): down, the four sides, up. */
+	private static final float[][] LOOKS = {{0, 90}, {0, 0}, {90, 0}, {180, 0}, {-90, 0}, {0, -90}};
+
+	/**
+	 * A look whose line of sight within reach meets no clickable block (lever, button, door, chest, dispenser...): the
+	 * first of {@link #LOOKS} that is clear; straight down when none is.
+	 */
+	static Rotations.Rotation safeLook() {
+		Vec3 eyes = Rotations.eyes();
+		double reach = Rotations.reach() + 0.5;
+		for (float[] l : LOOKS) {
+			double yaw = Math.toRadians(l[0]), pitch = Math.toRadians(l[1]);
+			double dx = -Math.sin(yaw) * Math.cos(pitch), dy = -Math.sin(pitch), dz = Math.cos(yaw) * Math.cos(pitch);
+			boolean clear = true;
+			for (double t = 0.1; t <= reach; t += 0.2) {
+				int x = (int) Math.floor(eyes.x() + dx * t), y = (int) Math.floor(eyes.y() + dy * t), z = (int) Math.floor(eyes.z() + dz * t);
+				int st = getBlockStateId(x, y, z);
+				if (st < 0 || plugin.kelvinlby.mapartist.navigate.walk.States.isAir(st)) continue;
+				clear = !plugin.kelvinlby.mapartist.navigate.walk.States.clickable(st);
+				break; // the first block in the line is the one a click would reach
+			}
+			if (clear) return new Rotations.Rotation(l[0], l[1]);
+		}
+		return new Rotations.Rotation(0, 90);
 	}
 
 	/** One right click on a block (a lever), looking at the middle of its shape. */

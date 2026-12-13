@@ -133,6 +133,8 @@ public final class BreakEngine {
 		int state = getBlockStateId(pos.getX(), pos.getY(), pos.getZ());
 		if (States.isAir(state) || States.destroySpeed(state) < 0) return false;
 		if (Tools.breakTicks(States.block(state), held) != 1) return false;
+		if (!Tools.dropsItself(States.block(state), held)) return false;
+		if (Tools.allowed != null && !Hotbar.empty(held) && !Tools.allowed.test(held)) return false;
 		Vec3 hit = BlockBreaker.point(pos);
 		if (eyes.distanceTo(hit) > Rotations.reach() - 0.05) return false;
 		BlockPos[] ignore = new BlockPos[batch.size() + 1];

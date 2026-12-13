@@ -163,6 +163,16 @@ public final class Inventory {
 	}
 
 	/** Durability left on the pickaxe in hotbar 0, or -1 when there is none. */
+	/**
+	 * The durability at or below which a tool counts as worn: the task's reserve plus one burst of breaks (engine
+	 * multiBreak, up to that many in a tick with the held tool), so no burst takes a tool below its reserve. A worn tool
+	 * mines nothing and goes to the xp bath at once.
+	 */
+	public static int wornAt(int reserve) {
+		var engine = plugin.kelvinlby.mapartist.MapArtistPlugin.CONFIG.get().engine;
+		return reserve + (engine.rotationBreak ? 1 : Math.max(1, engine.multiBreak));
+	}
+
 	public static int toolDurability() {
 		return Tool.PICKAXE.durability();
 	}

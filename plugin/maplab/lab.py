@@ -57,6 +57,13 @@ MAP, PANE = "minecraft:map", "minecraft:glass_pane"
 # stations (doc/platform.md §2)
 DUMP, FOOD, PRODUCT, TABLE = (CX - 2, Y1, CZ + 66), (CX - 2, Y1, CZ + 68), (CX - 2, Y1, CZ + 70), (CX - 2, Y1, CZ + 72)
 BATH = (CX - 3, Y1, CZ + 76)
+# The lab's xp bath is a machine built by hand on the glass platform that runs while its lever is OFF (inverted): its
+# feet block is BATH, the lever one block above. A platform rebuild keeps it (copied aside before the area is cleared and
+# back after) instead of building the bath() below; set KEEP_BATH = False to build bath() (lever on = running) instead.
+KEEP_BATH = True
+XP_LEVER_INVERTED = KEEP_BATH
+BATH_BOX = (CX - 10, CX - 1, CZ + 73, CZ + 82)          # x0, x1, z0, z1 of the machine (clear of the restock chests at x = cx+2)
+STASH = (CX + 400, CZ + 400)                             # where it waits while the platform is rebuilt
 SPAWN = (CX - 2, Y1, CZ + 80)
 
 
@@ -116,7 +123,12 @@ def fill_boxes(x0, x1, y0, y1, z0, z1, block, limit=32768):
 def platform(kind):
     x0, x1 = CX - 72, CX + 72          # cell + margin
     z0, z1 = CZ - 72, CZ + 200         # north strip .. end of the lane
-    c = [f"forceload add {x0} {z0} {x1} {z1}", "difficulty peaceful", "gamerule spawn_mobs false", "gamerule spawn_monsters false",
+    bx0, bx1, bz0, bz1 = BATH_BOX
+    by0, by1 = Y1 - 2, Y1 + 8
+    sx, sz = STASH
+    stash = [f"forceload add {sx} {sz} {sx + bx1 - bx0} {sz + bz1 - bz0}",
+             f"clone {bx0} {by0} {bz0} {bx1} {by1} {bz1} {sx} {by0} {sz} replace force"] if KEEP_BATH else []
+    c = stash + [f"forceload add {x0} {z0} {x1} {z1}", "difficulty peaceful", "gamerule spawn_mobs false", "gamerule spawn_monsters false",
          "gamerule keep_inventory false", "kill @e[type=!player,type=!experience_orb]"]
     # the superflat ground restored (a ground run's blocks would show through the glass) and the air above it cleared
     # (a glass platform left from an air-placed run would cover a ground run's map)
@@ -141,7 +153,11 @@ def platform(kind):
             continue
         n = 4 if item in (MAP, PANE) else 27                     # every block chest full
         c.append(chest(pos, stacks(item, n), "west"))
-    c += bath()
+    if KEEP_BATH:
+        # the machine back where it was, after the area was cleared and the stations placed
+        c.append(f"clone {sx} {by0} {sz} {sx + bx1 - bx0} {by1} {sz + bz1 - bz0} {bx0} {by0} {bz0} replace force")
+    else:
+        c += bath()
     sx, sy, sz = SPAWN
     c += [f"setworldspawn {sx} {sy} {sz}", f"spawnpoint {BOT} {sx} {sy} {sz}", f"tp {BOT} {sx} {sy} {sz}"]
     return c
@@ -322,7 +338,8 @@ def blueprint(kind):
 
 def platform_config(kind):
     """The plugin config's platform section: the agent derives every station and chest from it (build/Yard.java)."""
-    return {"configured": True, "a": A, "b": B, "groundY": G, "airplace": GLASS, "xpBath": True, "filler": FILLER}
+    return {"configured": True, "a": A, "b": B, "groundY": G, "airplace": GLASS, "xpBath": True,
+            "xpLeverInverted": XP_LEVER_INVERTED, "filler": FILLER}
 
 
 def task(kind):

@@ -180,6 +180,7 @@ final class BuildPhase {
 		r.editFailures = 0;
 		r.depotNeed = null;
 		r.depotHandled = 0;
+		r.depotCollected = false;
 		r.go(State.SERVICE_STOP);
 	}
 
@@ -194,6 +195,7 @@ final class BuildPhase {
 
 	private static void serviceStop(Run r) {
 		ServiceLayer services = r.services();
+		if (r.stage == 0 && r.activity() == null && dropsBeforeDepot(r, Drops.lifetimeMillis() / 3)) return;
 		if (r.stage == 0) {
 			services.planAhead(minesEstimate(r, r.load), metersEstimate(r, r.load));
 			r.depotHandled = 0;
@@ -363,6 +365,7 @@ final class BuildPhase {
 				}
 				if (!shortfall.isEmpty() && !shortfall.keySet().equals(r.lastSupply.keySet())) r.ctx().reporter.supply(shortfall);
 				r.lastSupply = shortfall;
+				r.depotCollected = false;
 				Map<String, Integer> carried = new java.util.TreeMap<>();
 				for (String item : loadItems(r)) carried.put(item, Inventory.count(item));
 				LOG.info("MapArtist: load {} of trip {} stocked: carried {}, planned withdraw {}, load columns wanting {}",
@@ -470,7 +473,9 @@ final class BuildPhase {
 			} else if (a.missingItem() != null) {
 				logShort(r, a.missingItem());
 				r.extraWithdraw.merge(a.missingItem(), BuildPlanner.STACK, Integer::sum);
-				r.go(State.SERVICE_STOP); // back to the depot, then the rest of the load
+				// back to the depot, then the rest of the load; the drops lying here are taken first (the depot stop
+				// takes minutes, which the oldest of them may not have)
+				if (!dropsBeforeDepot(r, 0)) r.go(State.SERVICE_STOP);
 			} else if (a.failure() != null && a.failure().contains("inventory full")) {
 				r.go(State.SERVICE_STOP);
 			} else if (++r.editFailures < 3) {
@@ -524,6 +529,23 @@ final class BuildPhase {
 		return oldest >= due;
 	}
 
+	/**
+	 * Before a depot stop: when the trip's area holds a tracked drop at least {@code minAge} old (in view or not) and
+	 * there is room for it, COLLECT first and come back to SERVICE_STOP; once per depot stop. True when it went.
+	 */
+	private static boolean dropsBeforeDepot(Run r, long minAge) {
+		if (r.depotCollected || Inventory.freeBlockSlots() == 0) return false;
+		BlockPos[] box = tripBox(r);
+		if (box == null) return false;
+		long oldest = Drops.oldestMillis(box[0], box[1]);
+		if (oldest <= 0 || oldest < minAge) return false;
+		r.depotCollected = true;
+		r.collectThenDepot = true;
+		r.collectThenEdit = false;
+		r.go(State.COLLECT);
+		return true;
+	}
+
 	/** Estimated collection time per drop waiting, for {@link #dropsDue}. */
 	private static final long COLLECT_MILLIS_PER_DROP = 2_000;
 
@@ -549,8 +571,9 @@ final class BuildPhase {
 	private static void collect(Run r) {
 		BlockPos[] box = tripBox(r);
 		if (box == null) {
-			r.go(r.collectThenEdit ? State.EDIT : State.AUDIT);
+			r.go(r.collectThenDepot ? State.SERVICE_STOP : r.collectThenEdit ? State.EDIT : State.AUDIT);
 			r.collectThenEdit = false;
+			r.collectThenDepot = false;
 			return;
 		}
 		BlockPos min = box[0], max = box[1];
@@ -560,6 +583,7 @@ final class BuildPhase {
 			if (r.finished instanceof Collector c && c.left() > 0 && Inventory.freeBlockSlots() == 0) {
 				// no room for them: deposit at the depot, then this load's EDIT (all done, so quick) and COLLECT again
 				r.warn("collect: inventory full, depositing before the rest", Map.of("drops", c.left()));
+				r.collectThenDepot = false;
 				r.go(State.SERVICE_STOP);
 				return;
 			}
@@ -573,7 +597,7 @@ final class BuildPhase {
 					int floor = r.record.task.cell().floorLevel();
 					for (int k : blocked) clear.add(new ColumnEdit(k, new ColumnReq(floor, ColumnReq.ANY), false));
 					r.warn("collect: drops out of reach, clearing their columns", Map.of("columns", blocked.size(), "drops", c.left()));
-					if (r.collectThenEdit && r.pending != null) {
+					if ((r.collectThenEdit || r.collectThenDepot) && r.pending != null) {
 						// mid-load: the rest of the load after the clearing
 						for (ColumnEdit e : r.pending) if (!blocked.contains(e.key())) clear.add(e);
 					}
@@ -587,7 +611,10 @@ final class BuildPhase {
 				r.warn("collect: drops left behind", Map.of("drops", c.left()));
 			}
 			r.auditRounds = 0;
-			if (r.collectThenEdit) {
+			if (r.collectThenDepot) {
+				r.collectThenDepot = false;
+				r.go(State.SERVICE_STOP);
+			} else if (r.collectThenEdit) {
 				r.collectThenEdit = false;
 				r.go(State.EDIT);
 			} else {

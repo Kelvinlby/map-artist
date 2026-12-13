@@ -30,6 +30,8 @@ public class BuildTask {
 	public BlockPos cartographyTable;
 	/** The feet block for mending; its lever is in this block or the one above. Null when no tool has mending. */
 	public BlockPos xpBath;
+	/** The xp bath runs while its lever is off (platform.xpLeverInverted). */
+	public boolean xpLeverInverted;
 	public BlockPos spawnPoint;
 	public BuildSettings settings = new BuildSettings();
 
