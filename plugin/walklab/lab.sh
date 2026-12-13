@@ -5,6 +5,11 @@
 #   lab.sh setup <paper-dir|server.jar>   create server/ from a Paper 26.3 jar (a dir also copies its cache/libraries/versions)
 #   lab.sh start                          start the server and ZenithProxy, wait until the bot is in game
 #   lab.sh restart                        after a plugin change: rebuild and restart ZenithProxy (server keeps running)
+#   lab.sh grim <plugins-dir>             install GrimAC (and GrimGuard) with the config.yml and punishments.yml of a
+#                                         server's plugins dir (e.g. the production server's), then restart the server
+#   lab.sh ping <ms> [jitter]             ZenithProxy reconnects through ../bouncelab/delay.py: that round trip, floating
+#                                         within +-jitter ms (0: direct); kept across restart
+#   lab.sh server-restart                 restart the Minecraft server only (ZenithProxy reconnects on its own)
 #   lab.sh test [course...]               run courses (all when none); results in out/results.txt, traces in out/
 #   lab.sh precise                        the precision courses only (where the bot comes to rest vs the goal block)
 #   lab.sh mc "<command>"...              send server console commands
@@ -16,6 +21,7 @@ SRV=$LAB/server
 OUT=$LAB/out
 RUN=$PLUGIN/run
 SERVER_PORT=25640
+DELAY_PORT=25641
 PROXY_PORT=25691
 LAB_PORT=25692
 BOT=WalkBot
@@ -71,14 +77,70 @@ json.dump(c, open(p, 'w'), indent=2)
 PY
   echo $LAB_PORT > "$RUN/plugins/map-artist/walklab.port"
 
+  start_server
+  start_proxy
+}
+
+start_server() {
   : > "$SRV/console.in"
   (cd "$SRV" && nohup sh -c "tail -n0 -F console.in | java -Xmx1G -jar server.jar nogui" > "$OUT/server.out" 2>&1 &)
   for i in $(seq 1 60); do grep -q "Done (" "$OUT/server.out" 2>/dev/null && break; sleep 2; done
   mc "whitelist off" "gamerule advance_time false" "gamerule advance_weather false" "time set day"
-  start_proxy
+}
+
+stop_server() {
+  mc "stop"
+  for i in $(seq 1 30); do pgrep -f "^java -Xmx1G -jar server.jar nogui" >/dev/null || break; sleep 1; done
+  pkill -f "tail -n0 -F console.in" 2>/dev/null
+  sleep 1
+}
+
+server_restart() { stop_server; start_server; echo "server restarted"; }
+
+grim() { # plugins-dir: GrimAC + GrimGuard jars and Grim's config.yml / punishments.yml from it, server restarted
+  local src=${1:?usage: lab.sh grim <plugins-dir>}
+  rm -f "$SRV"/plugins/GrimAC-*.jar "$SRV"/plugins/grimac-*.jar "$SRV"/plugins/GrimGuard-*.jar
+  cp "$src"/GrimAC-*.jar "$SRV/plugins/"
+  ls "$src"/GrimGuard-*.jar >/dev/null 2>&1 && cp "$src"/GrimGuard-*.jar "$SRV/plugins/"
+  mkdir -p "$SRV/plugins/GrimAC"
+  cp "$src/GrimAC/config.yml" "$src/GrimAC/punishments.yml" "$SRV/plugins/GrimAC/"
+  ls "$SRV/plugins"
+  server_restart
+}
+
+ping() { # ms [jitter]: ZenithProxy restarted, connected through delay.py (0: directly); remembered in out/ping
+  local ms=${1:?usage: lab.sh ping <ms> [jitter]} jitter=${2:-0}
+  stop_delay
+  if [ "$ms" -gt 0 ]; then echo "$ms $jitter" > "$OUT/ping"; else rm -f "$OUT/ping"; fi
+  restart
+}
+
+stop_delay() { # the delay proxy this lab started (by its pid file: a pattern could match other processes)
+  [ -f "$OUT/delay.pid" ] && kill "$(cat "$OUT/delay.pid")" 2>/dev/null
+  rm -f "$OUT/delay.pid"
+}
+
+route() { # ZenithProxy's server address: through delay.py while out/ping holds a round trip, else the server itself
+  local port=$SERVER_PORT
+  if [ -f "$OUT/ping" ]; then
+    read -r ms jitter < "$OUT/ping"
+    if ! { [ -f "$OUT/delay.pid" ] && kill -0 "$(cat "$OUT/delay.pid")" 2>/dev/null; }; then
+      (cd "$PLUGIN/bouncelab" || exit; nohup python3 delay.py $DELAY_PORT $SERVER_PORT "$ms" "$jitter" > "$OUT/delay.out" 2>&1 & echo $! > "$OUT/delay.pid")
+      sleep 1
+    fi
+    port=$DELAY_PORT
+  fi
+  python3 - "$RUN/config.json" "$port" <<'PY2'
+import json, sys
+p = sys.argv[1]
+c = json.load(open(p))
+c.setdefault('client', {})['server'] = {'address': '127.0.0.1', 'port': int(sys.argv[2])}
+json.dump(c, open(p, 'w'), indent=2)
+PY2
 }
 
 start_proxy() { # ZenithProxy with the freshly built plugin; waits until the bot is in game
+  route
   (cd "$PLUGIN" && nohup ./gradlew run --console=plain > "$OUT/zenith.out" 2>&1 &)
   for i in $(seq 1 90); do api state 2>/dev/null | grep -q "hp 20" && break; sleep 2; done
   sleep 2
@@ -96,6 +158,7 @@ stop() {
   [ -f "$SRV/console.in" ] && mc "stop"
   sleep 6
   pkill -f "tail -n0 -F console.in" 2>/dev/null
+  stop_delay
   rm -f "$RUN/plugins/map-artist/walklab.port"
   if [ -f "$OUT/run-config.backup.json" ]; then mv "$OUT/run-config.backup.json" "$RUN/config.json"; fi
   echo "stopped; plugin/run/config.json restored"
@@ -164,9 +227,12 @@ case "${1:-}" in
   setup) shift; setup "$@" ;;
   start) start ;;
   restart) restart ;;
+  grim) shift; grim "$@" ;;
+  ping) shift; ping "$@" ;;
+  server-restart) server_restart ;;
   stop) stop ;;
   mc) shift; mc "$@" ;;
   precise) : > "$OUT/results.txt"; for t in $PRECISE; do t_$t; done ;;
   test) shift; : > "$OUT/results.txt"; for t in ${@:-$ALL}; do t_$t; done ;;
-  *) sed -n 2,10p "$0"; exit 1 ;;
+  *) sed -n 2,15p "$0"; exit 1 ;;
 esac

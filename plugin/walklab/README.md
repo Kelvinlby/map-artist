@@ -8,12 +8,21 @@ plugin logged in as `WalkBot`, and test courses built through the server console
 ./lab.sh setup <paper-dir|server.jar>   # once: server/ from a Paper 26.3 jar (a server dir also copies its cache)
 ./lab.sh start                          # server on 127.0.0.1:25640, bot in game, endpoint on 127.0.0.1:25692
 ./lab.sh restart                        # after a plugin change: rebuild and restart ZenithProxy (server keeps running)
+./lab.sh grim <plugins-dir>             # GrimAC (+ GrimGuard) and Grim's config.yml / punishments.yml from a server's
+                                        # plugins dir, then the server restarted (production: 2b2t-plus-deployment's
+                                        # server-setup/folia/server/plugins)
+./lab.sh ping <ms> [jitter]             # ZenithProxy reconnects through ../bouncelab/delay.py (127.0.0.1:25641): that
+                                        # round trip, floating within +-jitter (e.g. ping 220 10); 0 = direct
+./lab.sh server-restart                 # the Minecraft server only; ZenithProxy reconnects on its own
 ./lab.sh test [course...]               # all courses when none named
 ./lab.sh precise                        # only the precision courses
 ./lab.sh stop                           # stops both, restores plugin/run/config.json
 ```
 
 `start` saves `plugin/run/config.json` and switches it to an offline account aimed at the lab; `stop` puts it back.
+The round trip set by `ping` is kept in `out/ping` and used by every later `start` and `restart` until `ping 0`; the
+delay proxy's pid is in `out/delay.pid` (`stop` ends it). The lab mirrors 2b2t.plus with production's Grim build, config
+and punishments (alerts and logs only, no kicks) and `ping 220 10`; Grim's flags show in `out/server.out` as `Grim »`.
 Rebuild and restart (`stop`, `start`) after changing the plugin.
 
 Courses: `flat diag detour stepup stairs drop parkour parkour3 ladder door gate mine bridge pillar water minedown long
