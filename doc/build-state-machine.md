@@ -45,6 +45,8 @@ crosses the agent API.
 | `foodChest` | unlimited food | |
 | `productChest` | where the locked map goes | |
 | `cartographyTable` | position of the fixed cartography table used to lock the map (vanilla has no other way to lock one) | reachable; checked to be a `cartography_table` when the bot arrives at `LOCK_MAP` |
+| `anvil` | position of the anvil the locked map is renamed at (`RENAME`): `(cx−2, G+1, cz+74)` | optional: no anvil there, renaming is skipped with a warning |
+| `name` | the task's name from the website, given to the locked map at the anvil (≤ 50 characters) | optional: blank, the map is not renamed |
 | `xpBath` | the block the bot stands in (feet) to be mended. The bath's **lever** is in that block or the block above it. While the lever is on, XP bottles are thrown and are guaranteed to break on the bot; turning it off stops them | a lever is at `xpBath` or `xpBath + (0,1,0)` (checked when the bot first arrives, since the chunk may not be loaded at `VALIDATE`) |
 | `spawnPoint` | where the bot respawns (bed or respawn point). It must be **near the stations**: after a death every item, the map included, lies where the bot died, and it has 5 minutes of loaded-chunk time to get back | within ~50 blocks of `dumpChest` (otherwise warn: a death far from spawn can lose the map) |
 | `settings` | thresholds and policies, defaults in §6 and §8 | |
@@ -141,7 +143,8 @@ stateDiagram-v2
     }
     BUILD --> FINAL_VERIFY: no trips left
     FINAL_VERIFY --> LOCK_MAP
-    LOCK_MAP --> DELIVER
+    LOCK_MAP --> RENAME
+    RENAME --> DELIVER
     DELIVER --> CLEANUP
     CLEANUP --> RESTORE
     RESTORE --> DONE
@@ -167,6 +170,7 @@ stateDiagram-v2
 | `BUILD` | the trip loop (§5) | |
 | `FINAL_VERIFY` | all 16384 bytes in MapView equal the blueprint, except recorded defects | other mismatches (e.g. a crash rollback undid finished trips) → back to `BUILD` at the **first trip with a mismatched pixel** (§7); recorded defects → continue or `FAILED` per `settings.onDefect` |
 | `LOCK_MAP` | **Precondition:** `FINAL_VERIFY` passed in this session, with no disconnect since. A resume in `LOCK_MAP` or `DELIVER` that finds the unlocked map in the inventory goes back to `FINAL_VERIFY`: a crash rollback can undo both the lock and the last trips, and locking then would freeze an unfinished map. Takes 1 glass pane from its chest. Opens the cartography table, puts map + pane in, takes the result (a **new** `map_id`, locked; the old item is consumed, `CartographyTableMenu`). | no pane → `PAUSED(supply: glass_pane)`; no table at `cartographyTable` → `PAUSED(station: cartography table)` |
+| `RENAME` | Names the locked map with the task's `name` at the anvil: map into the anvil's first slot (shift-click), the name sent, the named copy shift-clicked out of the result slot (one level) and swapped into hotbar 8. Short of a level: the xp bath first, with the food selected so the orbs go to the experience bar once the mending kit is full (until the level is reached, or 10 s without gain). Never pauses: no name, no anvil, no level with no xp bath, or a failed rename → a warning and the map goes out unnamed. A resume with the locked map in the inventory comes back here until it is done (`renameDone`) | → `DELIVER` |
 | `DELIVER` | puts the locked map in `productChest` and checks it arrived | chest full → `PAUSED(product chest full)` |
 | `CLEANUP` | nothing left to do: with `settings.cleanup = RECOVER` (default) the platform was already cleared by BUILD's recovery pass (§5.8), before `FINAL_VERIFY`; with `LEAVE` the last bands stay standing | |
 | `RESTORE` | returns tools and spare food to `dumpChest`/`foodChest`, takes back the recorded original items if `settings.restoreInventory`, restores the module settings, turns ControlLock off | |

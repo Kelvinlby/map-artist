@@ -48,7 +48,7 @@ view (`player.platformPos`), so the platform's place in the world stays unknown.
 | `filler` | item used for supports and references; it sits in one of the restock chests like every block |
 | `restockChests` | the restock chests as `[x, y, z]`, in any order; empty (the default): the grid of doc/platform.md §2, `(128a+2+3·⌊i/20⌋, groundY+1, 128b+66+2·(i mod 20))` for `i < 80`, spots without a chest skipped |
 
-What each restock chest holds is not configured anywhere: when a task starts (`PREPARE.SURVEY`), and again when it resumes from a supply pause, the agent reads every listed chest and takes each palette value (usually a color token: any block of that color), the filler, `minecraft:map` and `minecraft:glass_pane` from the chest holding the most of it; when that chest runs dry it moves on to another one holding it. A value no chest holds gets an empty chest (where the blocks it mines back go) and a supply request; the operator may stock it in any listed chest, mixing blocks of one color freely. From the platform the agent also places the other stations of doc/platform.md §2: dump, food and product chests and the cartography table at `x = 128a−2`, `z = 128b+66, 68, 70, 72`; the xp bath feet at `(128a−3, groundY+1, 128b+76)`; the spawn point at `(128a−2, groundY+1, 128b+80)`. Edit the file only while ZenithProxy is stopped (it saves the config at shutdown); the operator keeps the platforms of different agents apart (doc/platform.md §4), since the website cannot see them.
+What each restock chest holds is not configured anywhere: when a task starts (`PREPARE.SURVEY`), and again when it resumes from a supply pause, the agent reads every listed chest and takes each palette value (usually a color token: any block of that color), the filler, `minecraft:map` and `minecraft:glass_pane` from the chest holding the most of it; when that chest runs dry it moves on to another one holding it. A value no chest holds gets an empty chest (where the blocks it mines back go) and a supply request; the operator may stock it in any listed chest, mixing blocks of one color freely. From the platform the agent also places the other stations of doc/platform.md §2: dump, food and product chests, the cartography table and the anvil at `x = 128a−2`, `z = 128b+66, 68, 70, 72, 74`; the xp bath feet at `(128a−3, groundY+1, 128b+76)`; the spawn point at `(128a−2, groundY+1, 128b+80)`. Edit the file only while ZenithProxy is stopped (it saves the config at shutdown); the operator keeps the platforms of different agents apart (doc/platform.md §4), since the website cannot see them.
 
 ## The block engines (agent config only)
 
@@ -109,7 +109,7 @@ Snapshot of runtime state.
 - `player` is `null` while the agent is not connected to a server. Inside it, `username`, `dimension`, `health` and `food` may be `null` while still loading.
 - `task` is the current task (doc/build-state-machine.md §9), or `null` when there is none: none was started, the last one was cleared, or the agent cannot run tasks. A finished task stays visible in a terminal state until it is cleared or replaced.
   - `id`: the task's `taskId`.
-  - `state`: the machine state: a top-level state (`VALIDATE`, `FINAL_VERIFY`, `LOCK_MAP`, `DELIVER`, `CLEANUP`, `RESTORE`, `PAUSED`) or a sub-state written `PREPARE.<step>` / `BUILD.<step>` (e.g. `PREPARE.EQUIP`, `BUILD.HOLD`). Terminal: `DONE`, `FAILED`, `CANCELLED`. Clients must accept states they do not know.
+  - `state`: the machine state: a top-level state (`VALIDATE`, `FINAL_VERIFY`, `LOCK_MAP`, `RENAME`, `DELIVER`, `CLEANUP`, `RESTORE`, `PAUSED`) or a sub-state written `PREPARE.<step>` / `BUILD.<step>` (e.g. `PREPARE.EQUIP`, `BUILD.HOLD`). Terminal: `DONE`, `FAILED`, `CANCELLED`. Clients must accept states they do not know.
   - `trip` / `trips`: current trip (1-based, 0 before the build) and the planned number of trips (0 until planned). `load` / `loads` the same for depot loads, counted over the whole task.
   - `holdRow`: the standing row being held (map row 0..127).
   - `pixelsVerified`: map pixels (of 16384) confirmed to match the blueprint. `defects`: pixels recorded as unfixable.
@@ -139,6 +139,7 @@ Gives the agent a map-art task (doc/build-state-machine.md §1). The agent runs 
 ```json
 {
   "taskId": "proj3-map7",
+  "name": "Sunset 2,1",
   "blueprint": "<base64 of 16384 bytes>",
   "palette": {"28": "color:28", "29": "color:29"},
   "settings": {"holdTicks": 20, "recycle": "ALL", "cleanup": "RECOVER"}
@@ -150,6 +151,7 @@ The agent builds it on its configured platform (above), with its configured bloc
 | field | type | meaning |
 |---|---|---|
 | `taskId` | string, required | the website's id for the task; echoed as `status.task.id` and in every `task` event |
+| `name` | string, optional | the name the finished (locked) map gets at the platform's anvil, at most 50 characters (longer is cut). Omitted or blank: the map is not renamed. Renaming costs one level: the agent takes it from its xp bath when short, and delivers the map unnamed when it has no xp bath, or no anvil stands at its spot |
 | `blueprint` | string, required | base64 of exactly 16384 bytes, one per map pixel, indexed `x + 128·y`; each byte is `colorId·4 + shade` (shade 0 LOW, 1 NORMAL, 2 HIGH) |
 | `palette` | object, optional | map color id (decimal string key) → `"color:<id>"` for **any** block of that map color (what the website sends), or one block item id that gives that color, for every color the blueprint uses. Omitted or empty: a token for every color the blueprint uses. With a token the agent counts, withdraws, deposits and places blocks by color only: a chest may hold any mix of blocks of that color. The filler and dirt are always counted as themselves, never as a color. With tokens, `status.inventory.items` and `supply` events name the token (`"color:32": 64`) |
 | `settings` | object, optional | per-task policies, below. Omitted fields take their defaults |

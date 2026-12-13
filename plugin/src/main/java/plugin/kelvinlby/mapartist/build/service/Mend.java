@@ -20,7 +20,9 @@ import java.util.Map;
  * click and cleared once the lever reads off. Finishes DONE after the lever is off; {@link #gained()} and
  * {@link #leverMissing()} tell the caller whether the bath worked (else it swaps the tool).
  * <p>
- * With {@code mend = false} it only switches the lever off (the "lever left on" need).
+ * With {@code mend = false} it only switches the lever off (the "lever left on" need). With {@code levels > 0} it
+ * then (after mending, which takes the orbs first) keeps the bath running with the food selected until the player has
+ * that many experience levels, or 10 s pass without a gain (the anvil's rename, RENAME).
  * <p>
  * "On" and "off" are the bath's, not the lever's: on an inverted machine (platform.xpLeverInverted) the bath runs while
  * the lever is unpowered, so "on" is the lever off ({@link #running}).
@@ -28,11 +30,14 @@ import java.util.Map;
 public final class Mend implements Activity {
 	private static final long NO_GAIN_MILLIS = 5_000;
 
-	private enum Phase { WALK, FIND, NEXT, SELECT, ON, MEND, E_ON, E_MEND, OFF, DONE }
+	private enum Phase { WALK, FIND, NEXT, SELECT, ON, MEND, E_ON, E_MEND, X_ON, X_GAIN, OFF, DONE }
+	private static final long NO_LEVEL_MILLIS = 10_000;
 
 	private final BuildContext ctx;
 	private final ServiceLayer service;
 	private final boolean mend;
+	private final int levels;
+	private int bestXp = -1;
 	private Phase phase = Phase.WALK;
 	private Activity walk;
 	private BlockPos lever;
@@ -74,9 +79,14 @@ public final class Mend implements Activity {
 	}
 
 	Mend(BuildContext ctx, ServiceLayer service, boolean mend) {
+		this(ctx, service, mend, 0);
+	}
+
+	Mend(BuildContext ctx, ServiceLayer service, boolean mend, int levels) {
 		this.ctx = ctx;
 		this.service = service;
 		this.mend = mend;
+		this.levels = levels;
 	}
 
 	/** True when any tool gained durability here. */
@@ -243,6 +253,44 @@ public final class Mend implements Activity {
 				int max = st == null ? -1 : plugin.kelvinlby.mapartist.build.io.Items.maxDamage(st);
 				if (!Elytra.worn() || (max > 0 && d >= max) || System.currentTimeMillis() - lastGain >= NO_GAIN_MILLIS) {
 					toggle.reset();
+					phase = levelsDue() ? Phase.X_ON : Phase.OFF;
+				}
+				return Status.RUNNING;
+			}
+			case X_ON -> {
+				// the food selected (no mending): every orb goes to the experience bar once the kit is mended
+				Hands.still(this);
+				if (!Hands.select(this, Hands.FOOD)) return Status.RUNNING;
+				bestXp = Math.max(bestXp, xp());
+				if (Boolean.TRUE.equals(running(ctx, lever)) && ctx.record.leverOn) {
+					service.mending = true;
+					lastGain = System.currentTimeMillis();
+					phase = Phase.X_GAIN;
+					return Status.RUNNING;
+				}
+				setLeverOn(true);
+				int r = toggle.to(true);
+				if (r < 0) {
+					ctx.reporter.warn("xp bath lever does not switch on", null);
+					toggle.reset();
+					phase = Phase.OFF;
+				} else if (r > 0) {
+					service.mending = true;
+					lastGain = System.currentTimeMillis();
+					phase = Phase.X_GAIN;
+				}
+				return Status.RUNNING;
+			}
+			case X_GAIN -> {
+				Hands.still(this);
+				if (!Hands.select(this, Hands.FOOD)) return Status.RUNNING;
+				int x = xp();
+				if (x > bestXp) {
+					bestXp = x;
+					lastGain = System.currentTimeMillis();
+				}
+				if (!levelsDue() || System.currentTimeMillis() - lastGain >= NO_LEVEL_MILLIS) {
+					toggle.reset();
 					phase = Phase.OFF;
 				}
 				return Status.RUNNING;
@@ -266,13 +314,25 @@ public final class Mend implements Activity {
 		}
 	}
 
-	/** After the tools: the elytra if it is mending and damaged (and this visit mends), else the lever off. */
+	/** After the tools: the elytra if it is mending and damaged (and this visit mends), then levels if wanted, else the lever off. */
 	private Phase afterTools() {
 		if (!mend) return Phase.OFF;
+		Phase after = levelsDue() ? Phase.X_ON : Phase.OFF;
 		var st = Elytra.chest();
-		if (!Elytra.worn() || !Elytra.kitMending()) return Phase.OFF;
+		if (!Elytra.worn() || !Elytra.kitMending()) return after;
 		int max = plugin.kelvinlby.mapartist.build.io.Items.maxDamage(st);
-		return max > 0 && Elytra.wornDurability() < max ? Phase.E_ON : Phase.OFF;
+		return max > 0 && Elytra.wornDurability() < max ? Phase.E_ON : after;
+	}
+
+	/** Levels are wanted and not reached yet. */
+	private boolean levelsDue() {
+		return levels > 0 && plugin.kelvinlby.mapartist.build.io.Inventory.xpLevel() < levels;
+	}
+
+	/** Progress toward the next level, as a growing number: total experience points from the cache. */
+	private static int xp() {
+		var p = com.zenith.Globals.CACHE.getPlayerCache().getThePlayer();
+		return p == null ? -1 : p.getTotalExperience();
 	}
 
 	private void setLeverOn(boolean on) {

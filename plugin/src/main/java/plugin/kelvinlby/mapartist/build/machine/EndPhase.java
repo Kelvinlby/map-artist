@@ -20,11 +20,13 @@ import java.util.Map;
 import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
 
 /**
- * FINAL_VERIFY, LOCK_MAP, DELIVER, CLEANUP, RESTORE (build-state-machine.md §4.1), the cancel (§6.2) and the RESTORE
+ * FINAL_VERIFY, LOCK_MAP, RENAME, DELIVER, CLEANUP, RESTORE (build-state-machine.md §4.1), the cancel (§6.2) and the RESTORE
  * part of FAILED / CANCELLED.
  */
 final class EndPhase {
 	private static final int DATA_TIMEOUT = 600;
+	/** Levels an anvil rename of the fresh locked map costs (no prior work on it). */
+	static final int RENAME_LEVELS = 1;
 
 	private EndPhase() {}
 
@@ -32,6 +34,7 @@ final class EndPhase {
 		switch (r.record.state) {
 			case FINAL_VERIFY -> finalVerify(r);
 			case LOCK_MAP -> lockMap(r);
+			case RENAME -> rename(r);
 			case DELIVER -> deliver(r);
 			case CLEANUP -> {
 				// RECOVER ran as BUILD's recovery pass, before FINAL_VERIFY (BuildPhase.startRecovery): nothing is left here
@@ -118,13 +121,74 @@ final class EndPhase {
 				return;
 			}
 			rec.productMapId = id;
+			rec.renameDone = false;
 			LOG.info("MapArtist: map {} locked as {}", rec.mapId, id);
-			r.go(State.DELIVER);
+			r.go(State.RENAME);
 		} else if (s == Status.FAILED) {
 			Activity a = r.finished;
 			if (a.missingItem() != null) r.pause("supply: " + a.missingItem(), a.missingItem());
 			else r.pause("station: cartography table (" + a.failure() + ")", null);
 		}
+	}
+
+	/**
+	 * RENAME: the locked map gets the task's name at the anvil, for one level. Without enough levels the bot first takes
+	 * them from the xp bath (food selected); without an xp bath, or without a name or an anvil, the map goes out unnamed.
+	 * Never pauses the task: anything that goes wrong is a warning and the map is delivered as it is.
+	 */
+	private static void rename(Run r) {
+		TaskRecord rec = r.record;
+		if (rec.productMapId == null) {
+			r.go(State.FINAL_VERIFY);
+			return;
+		}
+		String name = rec.task.name == null ? "" : rec.task.name.strip();
+		if (name.length() > Containers.MAX_NAME) name = name.substring(0, Containers.MAX_NAME);
+		switch (r.stage) {
+			case 0 -> {
+				int[] slots = MapView.slotsWith(rec.productMapId);
+				if (name.isEmpty() || rec.renameDone || slots.length == 0) {
+					skipRename(r, null);
+					return;
+				}
+				if (name.equals(plugin.kelvinlby.mapartist.build.io.Items.customName(Inventory.stack(slots[0])))) {
+					skipRename(r, null); // named before a restart
+					return;
+				}
+				String block = rec.task.anvil == null ? null : plugin.kelvinlby.mapartist.build.io.WorldView.block(rec.task.anvil);
+				if (rec.task.anvil == null || (block != null && !Containers.anvil(block))) {
+					skipRename(r, "no anvil at the platform: the map is delivered unnamed");
+					return;
+				}
+				if (Inventory.xpLevel() >= RENAME_LEVELS) r.stage = 2;
+				else if (rec.task.xpBath == null) skipRename(r, "not enough xp to rename and no xp bath: the map is delivered unnamed");
+				else r.stage = 1;
+			}
+			case 1 -> {
+				Status s = r.drive("rename-xp", () -> r.services().gainLevels(RENAME_LEVELS));
+				if (s == Status.RUNNING) return;
+				if (Inventory.xpLevel() >= RENAME_LEVELS) r.stage = 2;
+				else skipRename(r, "the xp bath gave no level to rename" + (s == Status.FAILED ? " (" + r.finished.failure() + ")" : "")
+					+ ": the map is delivered unnamed");
+			}
+			default -> {
+				final String n = name;
+				Status s = r.drive("rename", () -> Containers.renameMap(rec.task.anvil, rec.productMapId, n));
+				if (s == Status.DONE) {
+					LOG.info("MapArtist: map {} renamed \"{}\"", rec.productMapId, n);
+					skipRename(r, null);
+				} else if (s == Status.FAILED) {
+					skipRename(r, "rename failed (" + r.finished.failure() + "): the map is delivered unnamed");
+				}
+			}
+		}
+	}
+
+	private static void skipRename(Run r, String warning) {
+		if (warning != null) r.warn(warning, null);
+		r.record.renameDone = true;
+		r.save();
+		r.go(State.DELIVER);
 	}
 
 	private static void deliver(Run r) {

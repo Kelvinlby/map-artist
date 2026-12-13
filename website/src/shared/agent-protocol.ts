@@ -164,6 +164,8 @@ export const BLUEPRINT_BYTES = 128 * 128;
  */
 export interface BuildTask {
   taskId: string;
+  /** The name the finished map gets at the agent's anvil (at most 50 characters); omitted: not renamed. */
+  name?: string;
   /** Base64 of 16384 bytes, colorId * 4 + shade (0 LOW, 1 NORMAL, 2 HIGH), indexed x + 128 * y. */
   blueprint: string;
   /** Map color id -> "color:<id>" (any block of that map color; what the website sends) or one block item id. */

@@ -48,6 +48,8 @@ public class TaskRecord {
 	 * there at FETCH_MAP instead of an empty map.
 	 */
 	public boolean mapHandedOver;
+	/** RENAME is over for the locked map: renamed, or skipped (no name, no anvil, no xp and no xp bath). */
+	public boolean renameDone;
 	/** Where PREPARE.SURVEY goes when done: FETCH_MAP when preparing, the resumed state after a supply pause. */
 	public State afterSurvey;
 	/**
@@ -109,7 +111,7 @@ public class TaskRecord {
 	public enum State {
 		VALIDATE, LOCK_CONTROL, GUARD_MODULES, DUMP_INVENTORY, EQUIP, SURVEY, FETCH_MAP, PLAN, CREATE_MAP,
 		NEXT_TRIP, SERVICE_STOP, RESTOCK, TO_BAND, EDIT, COLLECT, AUDIT, TO_LANE, HOLD, VERIFY,
-		FINAL_VERIFY, LOCK_MAP, DELIVER, CLEANUP, RESTORE, HANDOVER, DONE, FAILED, CANCELLED, PAUSED;
+		FINAL_VERIFY, LOCK_MAP, RENAME, DELIVER, CLEANUP, RESTORE, HANDOVER, DONE, FAILED, CANCELLED, PAUSED;
 
 		public boolean terminal() { return this == DONE || this == FAILED || this == CANCELLED; }
 	}

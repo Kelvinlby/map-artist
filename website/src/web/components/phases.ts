@@ -22,6 +22,7 @@ const PHASES: Record<string, [string, string]> = {
   'BUILD.VERIFY': ['Verifying rows', 'The finished rows are compared with the blueprint.'],
   FINAL_VERIFY: ['Final check', 'Every pixel of the map is compared with the blueprint.'],
   LOCK_MAP: ['Locking the map', 'The cartography table locks the map so it never changes again.'],
+  RENAME: ['Naming the map', 'The locked map gets the task\'s name at the anvil, with a level from the xp bath if needed.'],
   DELIVER: ['Delivering', 'The locked map goes into the product chest.'],
   CLEANUP: ['Cleaning up', 'The cell is cleared for the next build.'],
   RESTORE: ['Restoring', 'The bot takes back its own items and gives control back.'],

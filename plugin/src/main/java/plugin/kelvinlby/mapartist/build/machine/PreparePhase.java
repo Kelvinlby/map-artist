@@ -117,6 +117,7 @@ final class PreparePhase {
 		stations.put("foodChest", t.foodChest);
 		stations.put("productChest", t.productChest);
 		stations.put("cartographyTable", t.cartographyTable);
+		stations.put("anvil", t.anvil);
 		stations.put("xpBath", t.xpBath);
 		for (Map.Entry<String, BlockPos> e : stations.entrySet()) {
 			BlockPos pos = e.getValue();

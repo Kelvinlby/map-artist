@@ -175,6 +175,13 @@ public final class Items {
 		return component(s, DataComponentTypes.MAP_ID);
 	}
 
+	/** The stack's custom name (an anvil rename) as plain text, or null when it has none. */
+	public static String customName(ItemStack s) {
+		if (empty(s) || s.getDataComponents() == null || !s.getDataComponents().contains(DataComponentTypes.CUSTOM_NAME)) return null;
+		var c = s.getDataComponents().get(DataComponentTypes.CUSTOM_NAME);
+		return c == null ? null : com.zenith.util.ComponentSerializer.serializePlain(c);
+	}
+
 	public static boolean tagged(String itemId, ItemTags tag) {
 		ItemData d = data(itemId);
 		return d != null && d.itemTags() != null && d.itemTags().contains(tag);

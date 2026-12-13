@@ -261,6 +261,11 @@ public final class AgentApiServer {
             for (byte b : bp) if ((b & 0xff) >> 2 != 0) colors.add((b & 0xff) >> 2);
             for (int c : colors) task.palette.put(c, plugin.kelvinlby.mapartist.build.io.Items.COLOR + c);
         }
+        if (task.name != null) {
+            // the anvil's name: printable text, at most 50 characters (vanilla's limit)
+            String n = task.name.replaceAll("\\p{Cntrl}", "").strip();
+            task.name = n.length() > 50 ? n.substring(0, 50) : n;
+        }
         var s = task.settings;
         if (s == null) throw new IllegalArgumentException("settings must be an object (omit it for defaults)");
         if (s.recycle == null || s.onDefect == null || s.onMapLost == null || s.onPlayerAttack == null

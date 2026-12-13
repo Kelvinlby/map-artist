@@ -56,6 +56,7 @@ MAP, PANE = "minecraft:map", "minecraft:glass_pane"
 
 # stations (doc/platform.md §2)
 DUMP, FOOD, PRODUCT, TABLE = (CX - 2, Y1, CZ + 66), (CX - 2, Y1, CZ + 68), (CX - 2, Y1, CZ + 70), (CX - 2, Y1, CZ + 72)
+ANVIL = (CX - 2, Y1, CZ + 74)
 BATH = (CX - 3, Y1, CZ + 76)
 # The lab's xp bath is a machine built by hand on the glass platform that runs while its lever is OFF (inverted): its
 # feet block is BATH, the lever one block above. A platform rebuild keeps it (copied aside before the area is cleared and
@@ -144,6 +145,7 @@ def platform(kind):
     c.append(chest(FOOD, stacks("minecraft:golden_carrot", 9), "east"))
     c.append(f"setblock {PRODUCT[0]} {PRODUCT[1]} {PRODUCT[2]} chest[facing=east]{{Items:[]}} replace")
     c.append(f"setblock {TABLE[0]} {TABLE[1]} {TABLE[2]} cartography_table replace")
+    c.append(f"setblock {ANVIL[0]} {ANVIL[1]} {ANVIL[2]} anvil[facing=north] replace")
     for item, pos in restock(kind).items():
         if item.startswith("color:"):
             col = int(item[6:])

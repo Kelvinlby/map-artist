@@ -31,7 +31,7 @@ final class Invariants {
 		State st = r.record.state;
 		if (st == State.HOLD && HoldStep.mapAllowed(r)) return;
 		if (st == State.CREATE_MAP && r.createMapUse) return;
-		if (r.record.productMapId != null && st.ordinal() >= State.DELIVER.ordinal()) return; // a locked map never changes
+		if (r.record.productMapId != null && st.ordinal() >= State.RENAME.ordinal()) return; // a locked map never changes
 		Game.deselectMap(r.machine);
 		if (r.ticks % 20 == 0) LOG.warn("MapArtist: hotbar 8 selected outside HOLD in {}; deselecting", st);
 	}

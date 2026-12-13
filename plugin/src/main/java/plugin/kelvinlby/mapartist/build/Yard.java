@@ -58,6 +58,7 @@ public final class Yard {
 		task.foodChest = new BlockPos(cx - 2, y, cz + 68);
 		task.productChest = new BlockPos(cx - 2, y, cz + 70);
 		task.cartographyTable = new BlockPos(cx - 2, y, cz + 72);
+		task.anvil = new BlockPos(cx - 2, y, cz + 74);
 		task.xpBath = p.xpBath ? new BlockPos(cx - 3, y, cz + 76) : null;
 		task.xpLeverInverted = p.xpLeverInverted;
 		task.spawnPoint = new BlockPos(cx - 2, y, cz + 80);

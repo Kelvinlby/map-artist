@@ -25,7 +25,7 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * <ol>
  *   <li>wait until online, in the overworld, alive; re-apply the control lock and the task's module settings;</li>
  *   <li>pick the phase from the facts: not locked yet -> VALIDATE, no map yet -> PREPARE (idempotent), a locked map
- *       -> DELIVER (or FINAL_VERIFY when the unlocked map is back after a rollback);</li>
+ *       -> RENAME / DELIVER (or FINAL_VERIFY when the unlocked map is back after a rollback);</li>
  *   <li>the map must be in the inventory (after a death the service layer recovers it, else map lost) and in hotbar 8;</li>
  *   <li>progress comes from the map bytes: wait for the full map, resume at the first trip with a wrong pixel,
  *       recorded defects excluded. The same trip with its loads done holds all its rows again; otherwise its loads
@@ -74,7 +74,7 @@ final class Resume {
 		}
 		r.planner();
 		if (rec.productMapId != null) {
-			if (MapView.slotsWith(rec.productMapId).length > 0) done(r, State.DELIVER);
+			if (MapView.slotsWith(rec.productMapId).length > 0) done(r, rec.renameDone ? State.DELIVER : State.RENAME);
 			else if (MapView.slotsWith(rec.mapId).length > 0) {
 				rec.productMapId = null; // the lock was rolled back
 				done(r, State.FINAL_VERIFY);

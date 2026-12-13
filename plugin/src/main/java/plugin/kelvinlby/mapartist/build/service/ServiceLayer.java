@@ -943,6 +943,11 @@ public final class ServiceLayer {
 	// PREPARE / RESTORE kit (§4.1)
 
 	/** PREPARE.DUMP_INVENTORY: deposit everything not in the layout into dumpChest, recording it in record.originalItems. */
+	/** The xp bath until the player has this many levels (after mending what it mends): RENAME's level for the anvil. */
+	public Activity gainLevels(int levels) {
+		return new Mend(ctx, this, true, levels);
+	}
+
 	public Activity dumpInventory() {
 		return Steps.seq(Steps.when(() -> !Inventory.blocks().isEmpty(), () -> {
 			Containers.Transfer t = Containers.depositAll(ctx.task.dumpChest, id -> !Inventory.protectedItem(id));

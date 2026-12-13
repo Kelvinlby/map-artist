@@ -140,6 +140,22 @@ public final class Containers {
 		return new LockMap(table, mapSlot);
 	}
 
+	/** Longest name an anvil gives (vanilla's limit). */
+	public static final int MAX_NAME = 50;
+
+	/**
+	 * Rename the filled map with this map id at an anvil (costs the player one level): into the anvil's first slot by a
+	 * shift-click, the name sent, the named copy shift-clicked out of the result slot and swapped into hotbar 8.
+	 */
+	public static Activity renameMap(BlockPos anvil, int mapId, String name) {
+		return new RenameMap(anvil, mapId, name.length() > MAX_NAME ? name.substring(0, MAX_NAME) : name);
+	}
+
+	/** An anvil block, intact or worn. */
+	public static boolean anvil(String block) {
+		return block != null && (block.equals("minecraft:anvil") || block.equals("minecraft:chipped_anvil") || block.equals("minecraft:damaged_anvil"));
+	}
+
 	/**
 	 * Move items inside the player inventory so the layout holds (§3): map to hotbar 8, pickaxe 0, food 7, totem offhand. No container.
 	 * DONE when nothing more can be fixed with what is carried (a missing item is not a failure; check afterwards).
@@ -464,6 +480,85 @@ public final class Containers {
 			int put = 0;
 			for (int v : moved().values()) if (v > 0) put += v;
 			if (put <= 0) fail("container full");
+		}
+	}
+
+	private static final class RenameMap extends ContainerOp {
+		private final int mapId;
+		private final String name;
+		private boolean sent, taken, swapped;
+		private int waitResult, waitOut;
+
+		RenameMap(BlockPos pos, int mapId, String name) {
+			super(pos);
+			this.mapId = mapId;
+			this.name = name;
+		}
+
+		private int mapSlot() {
+			for (int s = Inventory.MAIN_START; s < Inventory.OFFHAND; s++) if (Integer.valueOf(mapId).equals(MapView.mapIdIn(s))) return s;
+			return -1;
+		}
+
+		@Override
+		String check() {
+			String b = WorldView.block(pos);
+			if (b != null && !anvil(b)) return "no anvil";
+			if (mapSlot() < 0) return "no map " + mapId + " in the inventory";
+			if (Inventory.xpLevel() < 1) return "not enough xp to rename";
+			return null;
+		}
+
+		@Override
+		boolean accepts(Container c) {
+			return c.getType() == ContainerType.ANVIL && Inventory.topSlots(c) == 3;
+		}
+
+		@Override
+		List<InventoryAction> act() {
+			if (taken) return null;
+			ItemStack in = topStack(0);
+			if (in == null) {
+				int s = mapSlot();
+				if (s < 0) {
+					fail("the map left the inventory");
+					return null;
+				}
+				return List.of(shift(id(), slotOf(s))); // into the anvil's first slot
+			}
+			if (!Integer.valueOf(mapId).equals(Items.mapId(in))) {
+				fail("another item is in the anvil");
+				return null;
+			}
+			if (!sent) {
+				sent = true;
+				return List.of(new com.zenith.feature.inventory.actions.RenameItem(id(), name));
+			}
+			ItemStack out = topStack(2);
+			if (out == null || !name.equals(Items.customName(out))) {
+				if (++waitResult == 20) sent = false; // send the name once more
+				if (waitResult > 60) fail("the anvil gives no renamed map");
+				return List.of();
+			}
+			taken = true;
+			return List.of(shift(id(), 2)); // the named copy, for one level; post() swaps it into hotbar 8
+		}
+
+		@Override
+		List<InventoryAction> post() {
+			int s = mapSlot();
+			if (s >= 0 && name.equals(Items.customName(Inventory.stack(s)))) {
+				if (s == Inventory.MAP) return null;
+				if (!swapped) {
+					swapped = true;
+					return List.of(new MoveToHotbarSlot(0, s, MoveToHotbarAction.SLOT_9));
+				}
+			}
+			if (++waitOut > 60) {
+				fail("the renamed map did not come out");
+				return null;
+			}
+			return List.of();
 		}
 	}
 

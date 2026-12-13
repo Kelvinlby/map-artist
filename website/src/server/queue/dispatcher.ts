@@ -11,7 +11,7 @@ import type { ProjectView, QueueTaskView, QueueView } from '../../shared/website
 import { AgentHttpError } from '../agents/agent-client.ts';
 import type { AgentHub } from '../agents/agent-hub.ts';
 import type { Store, TaskRecord } from '../store.ts';
-import { buildTaskFor } from './agent-task.ts';
+import { buildTaskFor, mapName } from './agent-task.ts';
 
 const TICK_MS = 2_000;
 /** How long a running task survives without contact with its agent. */
@@ -210,7 +210,7 @@ export class Dispatcher {
       const agentTaskId = `ma-t${next.id}-a${attempt}`;
       let task;
       try {
-        task = buildTaskFor(agentTaskId, blueprint);
+        task = buildTaskFor(agentTaskId, blueprint, mapName(project, next.col, next.row));
       } catch (e) {
         this.store.updateTask(next.id, { state: 'failed', error: String(e instanceof Error ? e.message : e), finishedAt: Date.now() });
         changed = true;

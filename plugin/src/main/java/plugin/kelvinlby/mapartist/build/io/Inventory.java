@@ -220,4 +220,10 @@ public final class Inventory {
 		if (Elytra.worn()) tools.add(new TaskRunner.Tool(Elytra.ID, Items.durability(chest), Items.maxDamage(chest), Items.mending(chest)));
 		return new TaskRunner.InventoryStatus(items, tools, food, totemInOffhand(), null, null);
 	}
+
+	/** The player's experience level, or -1 when unknown. */
+	public static int xpLevel() {
+		var p = CACHE.getPlayerCache().getThePlayer();
+		return p == null ? -1 : p.getLevel();
+	}
 }

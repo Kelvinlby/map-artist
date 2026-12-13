@@ -28,6 +28,7 @@ export function validateBuildTask(body: unknown): BuildTask | string {
   const bytes = Buffer.from(t.blueprint, 'base64').length;
   if (bytes !== BLUEPRINT_BYTES) return `blueprint must be ${BLUEPRINT_BYTES} bytes, got ${bytes}`;
 
+  if (t.name !== undefined && (typeof t.name !== 'string' || t.name.length > 50)) return 'name must be a string of at most 50 characters';
   if (!isObject(t.palette) || Object.keys(t.palette).length === 0) return 'palette must be a non-empty object';
   for (const [color, item] of Object.entries(t.palette)) {
     if (!/^\d+$/.test(color) || Number(color) < 1 || Number(color) > 63) return `palette: bad color id "${color}"`;

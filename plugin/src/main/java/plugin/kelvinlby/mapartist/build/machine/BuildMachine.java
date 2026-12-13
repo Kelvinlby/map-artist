@@ -435,7 +435,7 @@ public final class BuildMachine implements TaskRunner {
 			case NEXT_TRIP, SERVICE_STOP, RESTOCK, TO_BAND, EDIT, COLLECT, AUDIT, TO_LANE -> BuildPhase.tick(r);
 			case HOLD -> HoldStep.tick(r);
 			case VERIFY -> VerifyStep.tick(r);
-			case FINAL_VERIFY, LOCK_MAP, DELIVER, CLEANUP, RESTORE -> EndPhase.tick(r);
+			case FINAL_VERIFY, LOCK_MAP, RENAME, DELIVER, CLEANUP, RESTORE -> EndPhase.tick(r);
 			case HANDOVER -> Handover.tick(r);
 			default -> { }
 		}

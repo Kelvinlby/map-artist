@@ -14,6 +14,8 @@ import java.util.Map;
  */
 public class BuildTask {
 	public String taskId = "";
+	/** The name the finished map gets at the anvil (the website's name for the task); null or blank: not renamed. */
+	public String name;
 	/** 16384 bytes, base64: {@code colorId * 4 + shade} (0 LOW, 1 NORMAL, 2 HIGH), indexed {@code x + 128 * y}. */
 	public String blueprint = "";
 	/**
@@ -36,6 +38,8 @@ public class BuildTask {
 	public BlockPos foodChest;
 	public BlockPos productChest;
 	public BlockPos cartographyTable;
+	/** The anvil the locked map is renamed at (an anvil, chipped or damaged); renaming is skipped while none stands there. */
+	public BlockPos anvil;
 	/** The feet block for mending; its lever is in this block or the one above. Null when no tool has mending. */
 	public BlockPos xpBath;
 	/** The xp bath runs while its lever is off (platform.xpLeverInverted). */

@@ -201,6 +201,8 @@ function position(task: MockTask): [number, number] {
       return [cx - 1.5, cz + 68.5];
     case 'LOCK_MAP':
       return lerp(safe, [cx - 1.5, cz + 72.5]);
+    case 'RENAME':
+      return [cx - 1.5, cz + 74.5];
     case 'DELIVER':
       return [cx - 1.5, cz + 70.5];
     default:
@@ -293,7 +295,7 @@ function* run(t: MockTask): Generator<void, void, void> {
     if (trip === Math.ceil(tripCount / 2)) emit('warning', 'restock chest low', { item: Object.values(t.input.palette)[0] ?? null });
   }
   drawMap(t, 128);
-  for (const state of ['FINAL_VERIFY', 'LOCK_MAP', 'DELIVER', 'CLEANUP', 'RESTORE']) {
+  for (const state of ['FINAL_VERIFY', 'LOCK_MAP', 'RENAME', 'DELIVER', 'CLEANUP', 'RESTORE']) {
     s.state = state;
     yield;
   }
