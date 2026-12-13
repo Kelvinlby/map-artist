@@ -276,6 +276,9 @@ abstract class ContainerOp implements Containers.Transfer {
 				}
 			}
 			if (walk != null && walk.isDone()) {
+				// a walk-only approach that found no way (boxed in under the band's blocks): the next one may mine and place
+				Walker.Result r = walk.getNow(null);
+				if (r != null && r.outcome() == Walker.Outcome.FAILED) walkDefault = true;
 				walk = null;
 				approaching = false;
 				spots = Containers.standSpots(pos);
@@ -289,8 +292,9 @@ abstract class ContainerOp implements Containers.Transfer {
 				// Out of view (e.g. a restock chest seen from the band): walk toward its column until the blocks around
 				// it are loaded and stand spots can be picked
 				approaching = true;
-				walk = w.walkTo(new WalkPlanner.Goal(pos.x(), null, pos.z()),
-					new Walker.Options(Mode.BALANCED, false, false, true, true, java.util.Set.of(), java.util.Set.of(), false, 15_000, false));
+				walk = w.walkTo(new WalkPlanner.Goal(pos.x(), null, pos.z()), walkDefault
+					? new Walker.Options(Mode.BALANCED, true, true, true, true, Walker.Options.DEFAULT_SCAFFOLD, java.util.Set.of(), false, 15_000, false)
+					: new Walker.Options(Mode.BALANCED, false, false, true, true, java.util.Set.of(), java.util.Set.of(), false, 15_000, false));
 				return;
 			}
 			Walker.Options opts = walkDefault
