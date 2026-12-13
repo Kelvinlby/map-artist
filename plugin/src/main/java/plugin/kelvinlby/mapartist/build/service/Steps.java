@@ -118,22 +118,22 @@ public final class Steps {
 
 	/** Walks with the walker; DONE on arrival (the walker then holds the block), FAILED otherwise. */
 	public static Activity walk(Walker walker, int x, Integer y, int z, Walker.Options options) {
-		return walk(walker, x, y, z, options, true);
+		return walk(walker, x, y, z, options, 0);
 	}
 
-	/** {@link #walk}, on foot all the way (no elytra bounce): a walk to pick up drops. */
-	public static Activity walkOnFoot(Walker walker, int x, Integer y, int z, Walker.Options options) {
-		return walk(walker, x, y, z, options, false);
+	/** {@link #walk} whose last {@code onFoot} blocks are always walked (a bounce stops that far short): a walk to pick up drops. */
+	public static Activity walkNear(Walker walker, int x, Integer y, int z, Walker.Options options, double onFoot) {
+		return walk(walker, x, y, z, options, onFoot);
 	}
 
-	private static Activity walk(Walker walker, int x, Integer y, int z, Walker.Options options, boolean mayFly) {
+	private static Activity walk(Walker walker, int x, Integer y, int z, Walker.Options options, double onFoot) {
 		return new Activity() {
 			private CompletableFuture<Walker.Result> future;
 			private String failure;
 
 			@Override
 			public Status tick() {
-				if (future == null) future = mayFly ? walker.walkTo(x, y, z, options) : walker.walkOnFoot(x, y, z, options);
+				if (future == null) future = onFoot > 0 ? walker.walkTo(x, y, z, options, onFoot) : walker.walkTo(x, y, z, options);
 				if (!future.isDone()) return Status.RUNNING;
 				Walker.Result r = future.join();
 				if (r.outcome() == Walker.Outcome.ARRIVED) return Status.DONE;

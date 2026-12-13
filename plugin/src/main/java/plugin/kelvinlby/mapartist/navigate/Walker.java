@@ -101,6 +101,14 @@ public final class Walker {
 	 */
 	public interface Flight {
 		Leg leg(WalkPlanner.Goal goal, Options options);
+
+		/**
+		 * A leg that leaves at least the last {@code onFoot} blocks before the goal to the walk (it aims that far short of
+		 * the goal); null walks all the way. By default a flight that cannot do that walks.
+		 */
+		default Leg leg(WalkPlanner.Goal goal, Options options, double onFoot) {
+			return onFoot > 0 ? null : leg(goal, options);
+		}
 	}
 
 	/** A leg run before the walk, one tick at a time on the walker's tick; the walk goes on from wherever it ends. */
@@ -154,24 +162,25 @@ public final class Walker {
 	}
 
 	public synchronized CompletableFuture<Result> walkTo(WalkPlanner.Goal goal, Options options) {
-		return walkTo(goal, options, true);
+		return walkTo(goal, options, 0);
 	}
 
 	/**
-	 * A walk on foot all the way: the {@link Flight} is not asked (walks to pick up drops, which a bounce would slide
-	 * past).
+	 * A walk whose last {@code onFoot} blocks are always walked: the {@link Flight} may carry the bot only up to that far
+	 * short of the goal (walks to pick up drops, which a bounce would slide past: far away it bounces, near the drop it
+	 * walks).
 	 */
-	public synchronized CompletableFuture<Result> walkOnFoot(int x, Integer y, int z, Options options) {
-		return walkTo(new WalkPlanner.Goal(x, y, z), options, false);
+	public synchronized CompletableFuture<Result> walkTo(int x, Integer y, int z, Options options, double onFoot) {
+		return walkTo(new WalkPlanner.Goal(x, y, z), options, onFoot);
 	}
 
-	private CompletableFuture<Result> walkTo(WalkPlanner.Goal goal, Options options, boolean mayFly) {
+	private CompletableFuture<Result> walkTo(WalkPlanner.Goal goal, Options options, double onFoot) {
 		finish(Outcome.CANCELLED, "replaced by a new walk");
 		holding = false;
 		trip = new Trip(goal, options, new CompletableFuture<>());
-		Flight f = mayFly ? flight : null;
+		Flight f = flight;
 		try {
-			leg = f == null ? null : f.leg(goal, options);
+			leg = f == null ? null : onFoot > 0 ? f.leg(goal, options, onFoot) : f.leg(goal, options);
 		} catch (RuntimeException e) {
 			LOG.warn("Walker: flight hook failed, walking", e);
 			leg = null;

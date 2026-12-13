@@ -603,9 +603,11 @@ Faults cost 0–10 % extra time, and a tight stock 23 %. No run produced a wrong
 Walking is most of a trip's time, and the platform is flat. So a walk whose goal is far starts with an elytra
 sprint-jump bounce (`navigate/bounce`, no rockets), which stops a few blocks short of the goal; the walker then walks the
 rest, block-precise. `Walker.flight` is asked at the start of every walk; the build's `ElytraTravel` answers it while a
-task works (`FETCH_MAP` through `CLEANUP`, never while paused or restoring), and never for a walk to pick up drops:
-`COLLECT`'s walks and the walk back to a death position go on foot (`Walker.walkOnFoot`, which does not ask the hook),
-since a bounce slides past what it came for. Otherwise it bounces only when:
+task works (`SURVEY` through `CLEANUP`, never while paused or restoring). A walk to pick up drops (`COLLECT`'s walks and
+the walk back to a death position) keeps its last 8 blocks on foot (`Walker.walkTo` with `onFoot`, `Collector.ON_FOOT`),
+since a bounce slides past what it came for: the hook aims the bounce that far short of the drop and measures the rules
+below to that point, so a far drop is bounced toward and the last stretch walked, a near one walked all the way. It
+bounces only when:
 
 * agent config `engine.elytraBounce` is on (default);
 * the bot stands on the ground at a whole-block height, out of water, no container open, food above 6 (a sprint needs it);

@@ -164,11 +164,11 @@ final class Run {
 				return d < 0 || d > worn;
 			};
 		}
-		// walks of the working states may start with an elytra bounce (not while preparing, restoring or paused, and
-		// never while collecting drops: those walks also go on foot themselves, Walker.walkOnFoot)
+		// walks of the working states may start with an elytra bounce (not while preparing, restoring or paused); walks
+		// to drops keep their last Collector.ON_FOOT blocks on foot (Walker.walkTo with onFoot)
 		MapArtistPlugin.WALKER.flight(new plugin.kelvinlby.mapartist.build.service.ElytraTravel(() -> {
 			State st = record.state;
-			return st.ordinal() > State.EQUIP.ordinal() && st.ordinal() < State.RESTORE.ordinal() && st != State.COLLECT;
+			return st.ordinal() > State.EQUIP.ordinal() && st.ordinal() < State.RESTORE.ordinal();
 		}));
 		if (record.task != null && record.task.palette != null)
 			plugin.kelvinlby.mapartist.build.io.Items.colorKeyed(record.task.palette.values(),

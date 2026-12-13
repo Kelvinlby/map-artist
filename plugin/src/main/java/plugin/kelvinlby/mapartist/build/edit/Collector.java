@@ -31,6 +31,8 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  * that it can still try, the inventory has no room, or after {@link #TOTAL_TICKS}.
  */
 public final class Collector implements Activity {
+	/** The last blocks of a walk to a drop are always walked: far away an elytra bounce may carry the bot, never up to the drop. */
+	public static final double ON_FOOT = 8;
 	private static final int WALK_TICKS = 300, LINGER_TICKS = 15, TOTAL_TICKS = 20 * 240, SPOTS = 4;
 	/** Pickup reach of the feet below / above the drop's own Y. */
 	private static final double BELOW = 2.3, ABOVE = 0.5;
@@ -81,7 +83,7 @@ public final class Collector implements Activity {
 				target = next;
 				tries.put(next.entityId(), SPOTS);
 				BlockPos at = BlockPos.containing(next.x(), next.y(), next.z());
-				walk = ctx.walker.walkOnFoot(at.getX(), at.getY(), at.getZ(), digWalk()); // never a bounce to a drop
+				walk = ctx.walker.walkTo(at.getX(), at.getY(), at.getZ(), digWalk(), ON_FOOT); // a bounce only while far
 				ticks = 0;
 				arrivedTicks = 0;
 				return Status.RUNNING;
@@ -95,7 +97,7 @@ public final class Collector implements Activity {
 			target = next;
 			tries.merge(next.entityId(), 1, Integer::sum);
 			tried.computeIfAbsent(next.entityId(), k -> new ArrayList<>()).add(spot);
-			walk = ctx.walker.walkOnFoot(spot.getX(), spot.getY(), spot.getZ(), WALK);
+			walk = ctx.walker.walkTo(spot.getX(), spot.getY(), spot.getZ(), WALK, ON_FOOT);
 			ticks = 0;
 			arrivedTicks = 0;
 		} catch (Exception e) {

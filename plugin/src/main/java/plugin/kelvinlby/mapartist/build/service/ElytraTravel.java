@@ -24,7 +24,9 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  *       wears about 1 a second);</li>
  *   <li>the straight line to the goal has at least {@link BounceLeg#MIN_RUNWAY} blocks of clear runway from here.</li>
  * </ul>
- * Wherever the bounce stops, the walk walks from there.
+ * Wherever the bounce stops, the walk walks from there. A walk that keeps its last stretch on foot (drop pickups,
+ * {@link Walker#walkTo(int, Integer, int, Walker.Options, double)}) bounces toward a point that far short of the goal,
+ * with the same rules measured to that point: far from the drop it bounces, near it it walks.
  */
 public final class ElytraTravel implements Walker.Flight {
 	/** Durability kept on the elytra beyond a trip's need (a glide stops at 1 left). */
@@ -45,6 +47,11 @@ public final class ElytraTravel implements Walker.Flight {
 
 	@Override
 	public Walker.Leg leg(WalkPlanner.Goal goal, Walker.Options options) {
+		return leg(goal, options, 0);
+	}
+
+	@Override
+	public Walker.Leg leg(WalkPlanner.Goal goal, Walker.Options options, double onFoot) {
 		if (!MapArtistPlugin.CONFIG.get().engine.elytraBounce || !active.getAsBoolean()) return null;
 		if (!BOT.isOnGround() || BOT.isTouchingWater() || BOT.isFallFlying()) return null;
 		if (CACHE.getPlayerCache().getInventoryCache().getOpenContainerId() != 0) return null;
@@ -52,6 +59,14 @@ public final class ElytraTravel implements Walker.Flight {
 		if (player == null || player.getFood() <= 6) return null;
 		double gx = goal.x() + 0.5, gz = goal.z() + 0.5;
 		double x = BOT.getX(), z = BOT.getZ();
+		double full = Math.hypot(gx - x, gz - z);
+		if (onFoot > 0) {
+			// aim short of the goal: the walk does the last onFoot blocks
+			double[] aim = aimShort(x, z, gx, gz, onFoot);
+			if (aim == null) return null;
+			gx = aim[0];
+			gz = aim[1];
+		}
 		double dist = Math.hypot(gx - x, gz - z);
 		if (dist < BounceLeg.MIN_RUNWAY + 3) return null;
 		if (Elytra.wornDurability() < need(dist)) return null;
@@ -59,8 +74,17 @@ public final class ElytraTravel implements Walker.Flight {
 		if (Math.abs(BOT.getY() - floorY) > 1.0E-3) return null; // on a slab or a path block: not the flat floor
 		double runway = BounceLeg.runway(WalkWorld.current(), x, z, gx, gz, floorY);
 		if (runway < BounceLeg.MIN_RUNWAY) return null;
-		LOG.info("MapArtist: bouncing toward {}, {} m, {} m runway clear", goal, Math.round(dist), Math.round(runway));
+		LOG.info("MapArtist: bouncing toward {}, {} m{}, {} m runway clear", goal, Math.round(dist),
+			onFoot > 0 ? " (the last " + Math.round(full - dist) + " m on foot)" : "", Math.round(runway));
 		return new Leg(gx, gz, floorY);
+	}
+
+	/** The point {@code onFoot} blocks short of (gx, gz) on the line from (x, z), or null when the goal is not farther. */
+	static double[] aimShort(double x, double z, double gx, double gz, double onFoot) {
+		double d = Math.hypot(gx - x, gz - z);
+		if (d <= onFoot) return null;
+		double k = (d - onFoot) / d;
+		return new double[] {x + (gx - x) * k, z + (gz - z) * k};
 	}
 
 	/** The bounce as the walk's leg. */

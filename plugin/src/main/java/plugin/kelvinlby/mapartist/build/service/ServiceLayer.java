@@ -924,8 +924,8 @@ public final class ServiceLayer {
 		long left = 300_000 - (System.currentTimeMillis() - ctx.record.deathTimeMs);
 		if (left < 60_000) ctx.reporter.warn("death drops may despawn soon", left / 1000 + " s left");
 		return seq
-			// on foot: the trip is to pick up the drops (never a bounce)
-			.then(() -> Steps.walkOnFoot(ctx.walker, at.getX(), null, at.getZ(), Walker.Options.DEFAULT))
+			// the trip is to pick up the drops: a bounce only while far, the last stretch on foot
+			.then(() -> Steps.walkNear(ctx.walker, at.getX(), null, at.getZ(), Walker.Options.DEFAULT, Collector.ON_FOOT))
 			.then(Steps.when(() -> ctx.record.mapId != null, () -> new Collector(ctx, min, max, Set.of(Items.FILLED_MAP))))
 			.then(() -> new Collector(ctx, min, max, null))
 			.then(Containers::arrange)
