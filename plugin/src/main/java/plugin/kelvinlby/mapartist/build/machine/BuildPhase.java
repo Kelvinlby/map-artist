@@ -155,12 +155,43 @@ final class BuildPhase {
 		Trip last = planner.trips().getLast();
 		r.loads = left.isEmpty() ? List.of()
 			: planner.loads(new Trip(planner.trips().size(), last.lastRow(), last.lastRow()), Map.of(), left, view, Inventory.blocks());
-		LOG.info("MapArtist: recovery: {} columns still hold blocks, {} loads", left.size(), r.loads.size());
+		LOG.info("MapArtist: recovery round {}: {} columns still hold blocks, {} loads, {} stray blocks recorded", r.recoveryRounds + 1,
+			left.size(), r.loads.size(), rec.strays.size());
 		if (rec.loadIndex >= 0 && rec.loadIndex < r.loads.size()) {
 			startLoad(r, r.loads.get(rec.loadIndex));
 		} else {
-			finalDeposit(r);
+			afterColumns(r);
 		}
+	}
+
+	/** Rounds of column loads in the recovery pass: a column one round could not reach is tried again from new stands. */
+	private static final int MAX_RECOVERY_ROUNDS = 3;
+	/** {@link Load#index()} of the recovery pass's stray phase. */
+	static final int STRAYS = -3;
+
+	/** After the map's columns: the stray blocks placed outside them (once), then the final deposit. */
+	private static void afterColumns(Run r) {
+		List<BlockPos> strays;
+		synchronized (r.record) {
+			strays = List.copyOf(r.record.strays);
+		}
+		if (r.straysDone || strays.isEmpty()) {
+			finalDeposit(r);
+			return;
+		}
+		int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+		for (BlockPos p : strays) {
+			minX = Math.min(minX, p.getX()); maxX = Math.max(maxX, p.getX());
+			minY = Math.min(minY, p.getY()); maxY = Math.max(maxY, p.getY());
+			minZ = Math.min(minZ, p.getZ()); maxZ = Math.max(maxZ, p.getZ());
+		}
+		r.strayBox = new BlockPos[] {new BlockPos(minX - 4, minY - 2, minZ - 4), new BlockPos(maxX + 4, maxY + 3, maxZ + 4)};
+		LOG.info("MapArtist: recovery: {} stray blocks outside the map to take back", strays.size());
+		r.clearTrip();
+		r.strayPhase = true;
+		r.load = new Load(STRAYS, List.of(), Map.of(), MapGeometry.PX, 0);
+		r.pending = null;
+		r.go(State.EDIT);
 	}
 
 	private static void finalDeposit(Run r) {
@@ -441,6 +472,18 @@ final class BuildPhase {
 	}
 
 	private static void edit(Run r) {
+		if (r.strayPhase) {
+			List<BlockPos> strays;
+			synchronized (r.record) {
+				strays = List.copyOf(r.record.strays);
+			}
+			Status s = r.drive("strays", () -> new plugin.kelvinlby.mapartist.build.edit.StrayMiner(r.ctx(), strays));
+			if (s != Status.RUNNING) {
+				r.save();
+				r.go(State.COLLECT);
+			}
+			return;
+		}
 		if (r.pending == null) r.pending = r.load.edits();
 		ServiceLayer services = r.services();
 		if (r.atSafePoint() && dropsDue(r)) {
@@ -551,6 +594,7 @@ final class BuildPhase {
 
 	/** The whole trip's area plus 4 blocks for drops that bounce, from the floor to above the top layer; null when empty. */
 	private static BlockPos[] tripBox(Run r) {
+		if (r.strayPhase && r.strayBox != null) return r.strayBox;
 		Cell cell = r.record.task.cell();
 		int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
 		List<ColumnEdit> all = new ArrayList<>();
@@ -673,9 +717,18 @@ final class BuildPhase {
 		r.uncoverRounds = 0;
 		rec.counters.loads++;
 		if (recovering(r)) {
+			if (r.strayPhase) {
+				r.strayPhase = false;
+				r.straysDone = true;
+				finalDeposit(r);
+				return;
+			}
 			rec.loadIndex++;
 			if (r.loads != null && rec.loadIndex < r.loads.size()) startLoad(r, r.loads.get(rec.loadIndex));
-			else finalDeposit(r);
+			else if (++r.recoveryRounds < MAX_RECOVERY_ROUNDS) {
+				rec.loadIndex = 0;
+				startRecovery(r); // what still stands, seen from where the bot is now; none: on to the strays
+			} else afterColumns(r);
 			return;
 		}
 		Trip trip = r.trip();

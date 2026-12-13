@@ -47,6 +47,11 @@ final class Run {
 	boolean collectThenEdit;
 	/** COLLECT was entered on the way to (or at) the depot: back to SERVICE_STOP after it. */
 	boolean collectThenDepot;
+	/** Recovery pass: rounds of column loads planned so far; the stray phase under way; strays done. */
+	int recoveryRounds;
+	boolean strayPhase, straysDone;
+	/** The box the stray phase's COLLECT searches (the strays' positions, plus a margin). */
+	plugin.kelvinlby.mapartist.navigate.geom.BlockPos[] strayBox;
 	/** This depot stop already went back for drops once (no collect-depot loop). */
 	boolean depotCollected;
 	/** COLLECT cleared columns over trapped drops this many times for the current load (at most 2). */
@@ -138,6 +143,13 @@ final class Run {
 		this.record = record;
 		if (record.task != null && record.task.platform != null) {
 			plugin.kelvinlby.mapartist.build.Cell cell = record.task.cell();
+			// every block placed outside the map's columns is recorded for the recovery pass (TaskRecord.strays)
+			plugin.kelvinlby.mapartist.interact.BlockPlacer.onPlace = pos -> {
+				if (cell.sampled(pos.getX(), pos.getZ())) return;
+				synchronized (record) {
+					if (!record.strays.contains(pos)) record.strays.add(pos);
+				}
+			};
 			int cx = cell.centerX(), cz = cell.centerZ();
 			// the platform: the cell with its north strip and a margin, the lane and the stations south of it
 			plugin.kelvinlby.mapartist.build.io.Drops.platform((x, z) -> x >= cx - 80 && x <= cx + 80 && z >= cz - 80 && z <= cz + 210);
