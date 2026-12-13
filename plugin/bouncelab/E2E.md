@@ -18,7 +18,7 @@ Branch `worktree-elytra-flight` of https://github.com/Kelvinlby/map-artist (the 
   and jump factor, no fluid) at the start's floor height and 3 blocks of air above. Unloaded chunks end the runway. It is
   re-read every tick; the bot parks once the runway left is about its stopping distance. A bump, a drop below the floor
   or a stall parks it early. Shortest runway that starts a bounce: 32 blocks.
-* `navigate/Walker`: `Walker.flight(hook)` is asked at the start of every walk and may return a leg run before the
+* `navigate/Walker`: `Walker.flight(hook)` is asked at the start of every walk and again every second on the way (on the ground, no block action for a second), and may return a leg run before the
   walk; the walk then finishes block-precise from wherever the leg ended.
 * Walks to pick up drops bounce only while far: `Collector`'s walks and the death-recovery walk use
   `Walker.walkTo(..., onFoot)` with `Collector.ON_FOOT` (8): the hook aims the bounce that far short of the drop, so the

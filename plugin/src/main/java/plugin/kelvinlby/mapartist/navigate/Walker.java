@@ -143,7 +143,13 @@ public final class Walker {
 	private final java.util.ArrayDeque<String> trace = new java.util.ArrayDeque<>();
 	private static final int TRACE_LINES = 200;
 
-	private record Trip(WalkPlanner.Goal goal, Options options, CompletableFuture<Result> future) {}
+	/** {@code onFoot}: the last blocks always walked (0: a leg may go all the way); see {@link Flight#leg(WalkPlanner.Goal, Options, double)}. */
+	private record Trip(WalkPlanner.Goal goal, Options options, double onFoot, CompletableFuture<Result> future) {}
+
+	/** How often a walk asks the {@link Flight} again on the way (ticks): a start in a cramped spot may bounce once clear. */
+	private static final int FLIGHT_ASK_TICKS = 20;
+	/** The last block action (mine, place, click) of the walk, as a tick: no leg starts within a second of one. */
+	private long lastActionTick = -1000;
 
 	public Walker() {
 		EVENT_BUS.subscribe(this, of(ClientBotTick.class, TICK_PRIORITY, this::onTick));
@@ -177,14 +183,8 @@ public final class Walker {
 	private CompletableFuture<Result> walkTo(WalkPlanner.Goal goal, Options options, double onFoot) {
 		finish(Outcome.CANCELLED, "replaced by a new walk");
 		holding = false;
-		trip = new Trip(goal, options, new CompletableFuture<>());
-		Flight f = flight;
-		try {
-			leg = f == null ? null : onFoot > 0 ? f.leg(goal, options, onFoot) : f.leg(goal, options);
-		} catch (RuntimeException e) {
-			LOG.warn("Walker: flight hook failed, walking", e);
-			leg = null;
-		}
+		trip = new Trip(goal, options, onFoot, new CompletableFuture<>());
+		leg = askFlight();
 		controller = new WalkController(forbidden());
 		controller.setGoal(goal, options.mode());
 		generation++;
@@ -317,6 +317,21 @@ public final class Walker {
 			status = "waiting";
 			return;
 		}
+		if (!holding && tick % FLIGHT_ASK_TICKS == 0 && tick - lastActionTick > 20 && BOT.isOnGround() && controller.hasPath()) {
+			// asked again on the way: the straight line to the goal may be clear now (out of the yard, past a wall)
+			Leg l = askFlight();
+			if (l != null) {
+				LOG.info("Walker: a leg on the way to {}", describe(trip.goal()));
+				trace("leg on the way");
+				leg = l;
+				// the path walked so far is dropped: the walk plans again from wherever the leg ends
+				controller = new WalkController(forbidden());
+				controller.setGoal(trip.goal(), trip.options().mode());
+				generation++;
+				asked = false;
+				return;
+			}
+		}
 		WalkPhysics.Body body = body();
 		WalkPhysics.Params now = paramsNow();
 		// An effect, the hunger bar or the step height changed what the path was priced for: the rest of it is planned
@@ -333,6 +348,7 @@ public final class Walker {
 			c = controller.giveUp(body, "no block to place");
 		}
 		if (c.failed() != 0) failedMoves.add(c.failed());
+		if (c.action() != null) lastActionTick = tick;
 		if (c.signal() == WalkController.Signal.ARRIVED) {
 			if (!trip.options().hold()) {
 				stopMoving();
@@ -360,6 +376,18 @@ public final class Walker {
 			return;
 		}
 		apply(c, body);
+	}
+
+	/** The {@link Flight}'s leg for the trip from here, or null (no flight, or it walks). */
+	private Leg askFlight() {
+		Flight f = flight;
+		if (f == null || trip == null) return null;
+		try {
+			return trip.onFoot() > 0 ? f.leg(trip.goal(), trip.options(), trip.onFoot()) : f.leg(trip.goal(), trip.options());
+		} catch (RuntimeException e) {
+			LOG.warn("Walker: flight hook failed, walking", e);
+			return null;
+		}
 	}
 
 	private void ensureEngine() {
