@@ -95,4 +95,24 @@ class YardTest {
 			Redact.detail(Map.of("drops", List.of("3 minecraft:dirt at 1, -60, 4"), "px", 5)));
 		assertEquals(Redact.POSITION, Redact.detail(new BlockPos(1, 2, 3)));
 	}
+
+	@Test
+	void configuredStationsReplaceTheirStandardSpots() {
+		var p = platform();
+		p.xpBath = true;
+		p.stations.anvil = new int[] {254, -60, -57};
+		p.stations.xpBath = new int[] {253, -60, -53};
+		BuildTask t = new BuildTask();
+		Yard.apply(t, p);
+		assertEquals(new BlockPos(254, -60, -57), t.anvil);
+		assertEquals(new BlockPos(253, -60, -53), t.xpBath);
+		// the rest keep the standard layout
+		assertEquals(new BlockPos(254, -60, -62), t.dumpChest);
+		assertEquals(new BlockPos(254, -60, -56), t.cartographyTable);
+		// no xp bath: none, wherever it was configured
+		p.xpBath = false;
+		BuildTask u = new BuildTask();
+		Yard.apply(u, p);
+		assertNull(u.xpBath);
+	}
 }

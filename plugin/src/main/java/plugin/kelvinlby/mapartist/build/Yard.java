@@ -54,16 +54,22 @@ public final class Yard {
 		task.chestSpots = chestSpots(p);
 		task.restockChests = new LinkedHashMap<>();
 
-		task.dumpChest = new BlockPos(cx - 2, y, cz + 66);
-		task.foodChest = new BlockPos(cx - 2, y, cz + 68);
-		task.productChest = new BlockPos(cx - 2, y, cz + 70);
-		task.cartographyTable = new BlockPos(cx - 2, y, cz + 72);
-		task.anvil = new BlockPos(cx - 2, y, cz + 74);
-		task.xpBath = p.xpBath ? new BlockPos(cx - 3, y, cz + 76) : null;
+		MapArtistConfig.Stations s = p.stations != null ? p.stations : new MapArtistConfig.Stations();
+		task.dumpChest = at(s.dumpChest, new BlockPos(cx - 2, y, cz + 66));
+		task.foodChest = at(s.foodChest, new BlockPos(cx - 2, y, cz + 68));
+		task.productChest = at(s.productChest, new BlockPos(cx - 2, y, cz + 70));
+		task.cartographyTable = at(s.cartographyTable, new BlockPos(cx - 2, y, cz + 72));
+		task.anvil = at(s.anvil, new BlockPos(cx - 2, y, cz + 74));
+		task.xpBath = p.xpBath ? at(s.xpBath, new BlockPos(cx - 3, y, cz + 76)) : null;
 		task.xpLeverInverted = p.xpLeverInverted;
-		task.spawnPoint = new BlockPos(cx - 2, y, cz + 80);
+		task.spawnPoint = at(s.spawnPoint, new BlockPos(cx - 2, y, cz + 80));
 		if (task.settings == null) task.settings = new BuildSettings();
 		task.settings.airplace = p.airplace;
+	}
+
+	/** A configured station position {@code [x, y, z]}, else the standard spot. */
+	private static BlockPos at(int[] pos, BlockPos standard) {
+		return pos != null && pos.length == 3 ? new BlockPos(pos[0], pos[1], pos[2]) : standard;
 	}
 
 	/**

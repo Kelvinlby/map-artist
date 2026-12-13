@@ -61,6 +61,22 @@ public class MapArtistConfig {
          * chest grid of doc/platform.md §2 ({@code Yard.GRID_CHESTS} spots, those without a chest skipped).
          */
         public java.util.List<int[]> restockChests = new java.util.ArrayList<>();
+        /**
+         * Stations built off the standard spots of doc/platform.md §2, each {@code [x, y, z]}; a missing (null) one stands at
+         * its standard spot. For the xp bath this is the feet block, its lever in that block or the one above.
+         */
+        public Stations stations = new Stations();
+    }
+
+    /** Station positions that override the standard layout ({@code build.Yard}); null: the standard spot. */
+    public static class Stations {
+        public int[] dumpChest;
+        public int[] foodChest;
+        public int[] productChest;
+        public int[] cartographyTable;
+        public int[] anvil;
+        public int[] xpBath;
+        public int[] spawnPoint;
     }
 
     /**
