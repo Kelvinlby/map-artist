@@ -1,0 +1,42 @@
+# /etc/systemd/system/mapbot.service: MapArtist website at https://mapbot.reedlab.site (racknerd)
+# Installed by website/deploy/install.sh. Listens on 127.0.0.1:8787 only; nginx (behind the Cloudflare tunnel) proxies to it.
+[Unit]
+Description=MapArtist website (map art coordinator)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mapbot
+Group=mapbot
+WorkingDirectory=/opt/mapbot/app
+ExecStart=/opt/mapbot/node/bin/node --import tsx src/server/main.ts
+Environment=PATH=/opt/mapbot/node/bin:/usr/bin:/bin
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+Environment=ORIGIN=https://mapbot.reedlab.site
+Environment=TRUST_PROXY=1
+Environment=DATA_DIR=/var/lib/mapbot
+# ACCOUNT_KEY and other secrets: put them in this file (root-owned, 0600). Without ACCOUNT_KEY the key is DATA_DIR/account.key.
+EnvironmentFile=-/etc/mapbot/env
+StateDirectory=mapbot
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=3
+MemoryMax=512M
+OOMPolicy=kill
+TasksMax=256
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

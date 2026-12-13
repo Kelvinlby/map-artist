@@ -30,6 +30,21 @@ To serve other machines, put it behind HTTPS (a reverse proxy), set `ORIGIN=http
 
 Users from the shell: `npm run user -- add <name> [--admin] | reset <name> | role <name> admin|user | enable <name> | disable <name> | list`.
 
+## Deploy (mapbot.reedlab.site)
+
+Production runs on the `racknerd` host at https://mapbot.reedlab.site: Cloudflare (proxied CNAME to the host's
+tunnel) → cloudflared → nginx (Cloudflare origin cert, origin locked to Cloudflare and the tunnel) → this server on
+`127.0.0.1:8787` as systemd unit `mapbot` (user `mapbot`, code in `/opt/mapbot`, Node 24 in `/opt/mapbot/node`,
+database in `/var/lib/mapbot`, extra env such as `ACCOUNT_KEY` in `/etc/mapbot/env`). Files in `deploy/`.
+
+```bash
+deploy/deploy.sh                                              # build on the host and install; asks for the sudo password
+```
+
+```bash
+ssh -t racknerd 'sudo /opt/mapbot/app/deploy/user.sh add <name> --admin'   # users on the live database
+```
+
 ## What it does
 
 - **Accounts.** Admins and members. Sign in with username and password, or a passkey (WebAuthn). Admins add users
