@@ -45,6 +45,13 @@ deploy/deploy.sh                                              # build on the hos
 ssh -t racknerd 'sudo /opt/mapbot/app/deploy/user.sh add <name> --admin'   # users on the live database
 ```
 
+Agents on other hosts are published to the website only: `plugin/deploy/expose-api.sh <public-ip> <port> 104.168.46.41`
+(root, on the agent host) puts nginx TLS in front of the agent API on that port, with a private CA whose key is deleted
+after signing, and lets only the website's address through ufw (default deny drops everyone else, so the port shows
+nothing). `deploy/trust-agent-ca.sh <ca.pem>` (root, on the website host) adds that CA to
+`/etc/ssl/mapbot-agents.pem` (`NODE_EXTRA_CA_CERTS`). Then add the agent as `https://<public-ip>:<port>` with the
+token from its `plugins/map-artist/config.json`. hk-cn2: `https://206.187.201.196:41877`.
+
 ## What it does
 
 - **Accounts.** Admins and members. Sign in with username and password, or a passkey (WebAuthn). Admins add users
