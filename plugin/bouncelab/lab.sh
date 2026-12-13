@@ -118,9 +118,13 @@ flags() { grep -cE "\[GrimAC\]|Grim.*failed|moved too quickly|moved wrongly" "$O
 # A course: the bot on a fresh row Z at x 0, elytra on, fed, then a bounce east to x = X0 + LEN
 prep() { # Z
   api cancel >/dev/null
+  # Folia has no /item: the elytra is given, then the bot shift-clicks it on (WalkLab /wear)
   mc "tp $BOT 0.5 -60 $1.5 -90 0" "clear $BOT" "effect clear $BOT" \
-     "item replace entity $BOT armor.chest with elytra" "effect give $BOT saturation infinite 255 true" "kill @e[type=item]"
+     "give $BOT elytra" "effect give $BOT saturation infinite 255 true" "kill @e[type=item]"
   sleep 4
+  local w
+  for i in 1 2 3 4 5; do w=$(api wear); echo "$w" | grep -q "chest elytra" && break; sleep 1; done
+  echo "  $w"
 }
 bounce() { # name Z length
   local name=$1 Z=$2 len=$3
@@ -136,7 +140,9 @@ bounce() { # name Z length
 t_short() { bounce short 100 60; }
 t_mid() { bounce mid 200 200; }
 t_long() { bounce long 300 600; }
-t_wall() { mc "fill 150 -60 398 150 -58 402 stone"; sleep 1; bounce wall 400 300; }
+t_far() { bounce far 500 1500; }
+t_wall() { # the wall's chunk loaded first (fill does nothing in unloaded chunks)
+  api cancel >/dev/null; mc "tp $BOT 150.5 -60 395.5"; sleep 4; mc "fill 150 -60 398 150 -58 402 stone"; sleep 1; bounce wall 400 300; }
 ALL="short mid long wall"
 
 case "${1:-}" in

@@ -30,6 +30,8 @@ import static plugin.kelvinlby.mapartist.MapArtistPlugin.LOG;
  *   <li>{@code GET /walk?x=&y=&z=[&mode=&mine=&place=&interact=&noFall=&timeout=]}: walks there, answers when done</li>
  *   <li>{@code GET /state}: the bot's position, ground, pose, held slot and the walker's status</li>
  *   <li>{@code GET /cancel}: stops a walk, or lets go of the block held after one</li>
+ *   <li>{@code GET /wear}: a carried elytra shift-clicked onto the chest (for servers without {@code /item}, such as
+ *       Folia); answers with what the chest slot then holds</li>
  *   <li>{@code GET /bounce?x=&z=[&timeout=]}: a walk to the column that starts with an elytra bounce (as the build's, but
  *       outside a task: needs a worn elytra and a flat runway); answers with the walk's result and the bounce's speeds</li>
  * </ul>
@@ -55,6 +57,8 @@ public final class WalkLab {
 			server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
 			server.createContext("/walk", ex -> walk(ex, walker));
 			server.createContext("/bounce", ex -> bounce(ex, walker));
+			server.createContext("/wear", WalkLab::wear);
+			server.createContext("/bouncetrace", ex -> send(ex, String.join("\n", Measured.TICKS)));
 			server.createContext("/state", ex -> send(ex, state(walker)));
 			server.createContext("/trace", ex -> send(ex, String.join("\n", walker.trace())));
 			server.createContext("/cancel", ex -> {
@@ -105,6 +109,8 @@ public final class WalkLab {
 		private final java.util.ArrayDeque<Double> window = new java.util.ArrayDeque<>();
 		private double windowSum, bestWindow;
 		volatile String report = "no bounce";
+		/** The last 80 ticks: ground, gliding, sprint, pose, vertical and horizontal speed. */
+		static final java.util.concurrent.ConcurrentLinkedDeque<String> TICKS = new java.util.concurrent.ConcurrentLinkedDeque<>();
 
 		Measured(double gx, double gz, int floorY) {
 			leg = new plugin.kelvinlby.mapartist.navigate.bounce.BounceLeg(this, Walker.INPUT_PRIORITY + 1, gx, gz, floorY);
@@ -126,6 +132,10 @@ public final class WalkLab {
 			}
 			lastX = x;
 			lastZ = z;
+			TICKS.addLast(String.format(Locale.ROOT, "%d ground %s glide %s sprint %s pose %s y %.3f vy %.3f h %.3f",
+				ticks, BOT.isOnGround(), BOT.isFallFlying(), BOT.isSprinting(), BOT.getPose(), BOT.getY(), BOT.getVelocity().getY(),
+				Math.hypot(BOT.getVelocity().getX(), BOT.getVelocity().getZ())));
+			while (TICKS.size() > 80) TICKS.removeFirst();
 			boolean over = leg.tick();
 			if (leg.status().startsWith("parking")) parked = true;
 			report = String.format(Locale.ROOT,
@@ -164,6 +174,29 @@ public final class WalkLab {
 			walker.flight(null);
 			send(ex, "error: " + e);
 		}
+	}
+
+	private static void wear(HttpExchange ex) throws IOException {
+		var inv = CACHE.getPlayerCache().getPlayerInventory();
+		int slot = -1;
+		for (int i = 9; i <= 44 && i < inv.size(); i++) {
+			var s = inv.get(i);
+			var data = s == null || s.getAmount() <= 0 ? null : com.zenith.mc.item.ItemRegistry.REGISTRY.get(s.getId());
+			if (data != null && data.name().equals("elytra")) slot = i;
+		}
+		if (slot >= 0 && (inv.get(6) == null || inv.get(6).getAmount() <= 0)) {
+			com.zenith.Globals.INVENTORY.submit(com.zenith.feature.inventory.InventoryActionRequest.builder().owner(WalkLab.class)
+				.priority(Walker.INVENTORY_PRIORITY).actions(new com.zenith.feature.inventory.actions.ShiftClick(slot,
+					org.geysermc.mcprotocollib.protocol.data.game.inventory.ShiftClickItemAction.LEFT_CLICK)).build());
+			try {
+				Thread.sleep(1000);
+			} catch (InterruptedException ignored) {
+				Thread.currentThread().interrupt();
+			}
+		}
+		var chest = CACHE.getPlayerCache().getPlayerInventory().get(6);
+		var data = chest == null || chest.getAmount() <= 0 ? null : com.zenith.mc.item.ItemRegistry.REGISTRY.get(chest.getId());
+		send(ex, "chest " + (data == null ? "empty" : data.name()) + (slot < 0 ? " (no elytra carried)" : ""));
 	}
 
 	private static String state(Walker walker) {

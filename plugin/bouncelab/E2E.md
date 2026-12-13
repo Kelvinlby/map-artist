@@ -95,11 +95,12 @@ If the bot never reaches `hp 20`, read `out/zenith.out`; a common cause is a por
 
 ```bash
 curl -s 127.0.0.1:25792/state      # pos, ground true, hp 20
-./lab.sh mc "item replace entity BounceBot armor.chest with elytra" "effect give BounceBot saturation infinite 255 true"
+./lab.sh mc "give BounceBot elytra" && sleep 2 && curl -s 127.0.0.1:25792/wear    # "chest elytra"
 ```
 
-Then check the elytra is worn: `./lab.sh mc "data get entity BounceBot equipment"` and read the answer at the end of
-`out/server.out`. If `item replace` uses another slot name in 26.3, find the right one and fix `prep()` in `lab.sh`.
+Folia registers no `/item` and no `/data` command (`Unknown or incomplete command`), so the lab gives the elytra with
+`/give` and the bot shift-clicks it on itself (WalkLab `GET /wear`, retried until the chest holds it). `/fill` works,
+but only in loaded chunks.
 
 ### 3.2 Courses
 
@@ -117,18 +118,15 @@ gliding <%> | <how the bounce ended> | pos ... | grim/server flags <n>
 
 followed by the Grim alerts and server movement warnings the course caused, if any.
 
-Also run one very long course, so the speed can settle (the bounce keeps accelerating for a few hundred blocks):
-
-```bash
-./lab.sh mc "tp BounceBot 0.5 -60 500.5 -90 0"; sleep 4
-curl -s "127.0.0.1:25792/bounce?x=1500&z=500&timeout=180"
-```
+Also run the 1500-block course, so the speed can settle (the bounce keeps accelerating for a few hundred blocks):
+`./lab.sh test far`. `curl -s 127.0.0.1:25792/bouncetrace` prints the last 80 ticks of the last bounce (ground,
+gliding, sprint, pose, y, vertical and horizontal speed): use it to see where speed goes.
 
 ### 3.3 Pass criteria
 
 | # | check | pass |
 |---|---|---|
-| B1 | speed | `long` or the 1500-block course: **best 2 s at least 100 km/h** (27.8 m/s, 1.39 blocks a tick). Report avg and best for every course |
+| B1 | speed | `long` or `far`: **best 2 s at least 100 km/h** (27.8 m/s, 1.39 blocks a tick). Report avg and best for every course. Known: on the author's machine (localhost, no latency) it settled at about 79 km/h, see 3.5 |
 | B2 | Grim | **0** Grim alerts and 0 `moved wrongly` / `moved too quickly` over all courses. Also no setback: `max tick` stays under about 3 b/t, and the trace (below) shows no position jumps back |
 | B3 | glide | `gliding` share well above 50 % on long courses (the glide restarts every bounce) |
 | B4 | precision | every course ends `ARRIVED`, at rest in the goal column (`pos` x within the goal block, z the row) |
@@ -139,6 +137,15 @@ curl -s "127.0.0.1:25792/bounce?x=1500&z=500&timeout=180"
 
 Folia note: `fill` may refuse to cross region borders. If `wall` reports no wall (`flags` and parking show nothing hit),
 check the blocks (`./lab.sh mc "execute if block 150 -59 400 stone run say wall-ok"`) and use smaller `fill`s.
+
+### 3.5 Known result (author's machine, localhost)
+
+All courses flagless (0 Grim alerts, 0 movement warnings), 90 % of ticks gliding, every walk ARRIVED, the wall course
+parked before the wall. Speed settled at about 22 b/s (79 km/h) on `far`. The per-tick trace shows why: the server ends
+the glide when the bot lands, and on localhost that reaches the bot on the tick right after the jump, when jump must
+still be released (a glide restarts only on a fresh press). That one tick is flown as a plain air tick (0.91 drag
+instead of the glide's 0.99) and costs about as much speed as the rest of the bounce. Report whether a real network
+latency changes this (`~/e2e` has no latency tool; a TCP delay proxy between ZenithProxy and the server would show it).
 
 ### 3.4 Debugging a failure
 
