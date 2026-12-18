@@ -90,7 +90,7 @@ public class MapArtistConfig {
          */
         public boolean rotationBreak = false;
         /** Blocks broken in one tick when the held tool (efficiency, haste, a beacon) breaks them instantly. At least 1. */
-        public int multiBreak = 3;
+        public int multiBreak = 100;
         /**
          * Placing needs the look on each block. True: one manual placement at a time, turned to it ({@link #multiPlace} is
          * treated as 1). False: litematica-printer style, several placements a tick from the hotbar without turning.

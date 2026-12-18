@@ -56,13 +56,13 @@ What each restock chest holds is not configured anywhere: when a task starts (`P
 Next to `platform`, the same file holds how this agent breaks and places blocks. It depends on the server (its rules and anticheat), not on the task, so no task carries it:
 
 ```json
-"engine": {"rotationBreak": false, "multiBreak": 3, "rotationPlace": true, "multiPlace": 9}
+"engine": {"rotationBreak": false, "multiBreak": 100, "rotationPlace": true, "multiPlace": 9}
 ```
 
 | field | default | meaning |
 |---|---|---|
 | `rotationBreak` | `false` | breaking needs the look on each block: `true` breaks one block per tick (`multiBreak` counts as 1); `false` sends the extra blocks as dig packets without turning |
-| `multiBreak` | `3` | blocks broken in one tick when the held tool (Efficiency, Haste or a beacon included) breaks them instantly: the current one plus others in reach and sight; at least 1 |
+| `multiBreak` | `100` | blocks broken in one tick when the held tool (Efficiency, Haste or a beacon included) breaks them instantly: the current one plus others in reach and sight; at least 1 |
 | `rotationPlace` | `true` | placing needs the look on each block: `true` places one block at a time, turned to it (`multiPlace` counts as 1); `false` places litematica-printer style from the hotbar without turning |
 | `multiPlace` | `9` | with `rotationPlace: false`, placements per tick and per 310 ms window, blocks of different items mixed as long as each is in the hotbar. The printer's other defaults are fixed: the click hits the nearest point of a face (0.05 inside its edges) within reach, a solid support's face must face the player, no line-of-sight check, a block is not tried again for 10 ticks |
 
